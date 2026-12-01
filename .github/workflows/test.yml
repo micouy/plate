@@ -1,0 +1,37 @@
+# The tests, a type check of the web UI, and a check of the dependencies against the RustSec advisories, on
+# every pull request; release.yml runs this too before it builds anything.
+name: test
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked
+
+  # fails when a dependency in Cargo.lock has a RustSec advisory, so a known vulnerability can't be merged
+  audit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  # the web UI is plain JavaScript with JSDoc types (`// @ts-check`); TypeScript checks them without building
+  # anything. The version is exact: npx runs what it names, and nothing else changes it.
+  typecheck:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: npx --yes --package typescript@5.9.3 tsc -p jsconfig.json

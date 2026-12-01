@@ -1,0 +1,368 @@
+/* Plate: Bolesławiec stoneware, dark first. Page and cards share one deep cobalt night; borders are solid and
+   slightly hand-drawn (the #edge filter in index.html); a stamped strip of flowers and drops runs along the top,
+   and a stretched blue glaze glow sits behind the stamps and the text.
+
+   Tokens, one per role. Components use only these, never a literal color. */
+:root {
+  color-scheme: light;
+  /* surfaces */
+  --surface-page: #f8f8f5;     /* the page and the header */
+  --surface-card: #fdfdfb;     /* cards, queued cards, the help box */
+  --surface-field: #f8f8f5;    /* the response box */
+  --surface-said: #e3e7f6;     /* the person's earlier response in a conversation; text selection */
+  --surface-code: #f1f2f5;     /* inline code and code blocks */
+  /* text */
+  --text: #131a36;
+  --text-muted: #5c6178;       /* summary, help text, earlier messages, chart legend */
+  --text-faint: #8a8fa6;       /* times, placeholders, switches, idle projects */
+  /* borders */
+  --border: #d9dbe3;           /* cards, fields and buttons at rest */
+  --border-strong: #1c2668;    /* the selected card, the focused field, buttons on the selected card */
+  --border-faint: #e9eaef;     /* code */
+  /* actions */
+  --action: #1c2668;           /* Send back */
+  --action-text: #f8f8f5;
+  --link: #1c2668;
+  /* brand */
+  --stamp: #1c2668;            /* drop stamps, dot dividers, chart line, counts */
+  --strip: url("/rim-light.svg");
+  --glow: rgba(47, 81, 182, .12);
+  --glow-x: 20px;
+  --glow-blur: 29px;
+  /* status */
+  --ok: #4f7f5a;               /* the live dot */
+  --alert: #c4553f;            /* offline, errors */
+  --urgent: #c4553f;           /* a card that has waited long */
+  --urgent-text: #f8f8f5;      /* on --urgent */
+  /* keycaps */
+  --key-face: #fdfdfb;
+  --key-edge: #c9ccd8;
+  --key-base: #1c2668;         /* the darker bottom edge */
+  --key-shadow: 0 2px 5px rgba(28, 38, 104, .14);
+  /* type, shape, motion */
+  --sans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --r: 16px; --r-sm: 10px;
+  --peek: 10px;                /* how far queued cards show on the right */
+  /* the response box, the mirror behind it and an earlier response share these, so their text lines up */
+  --field-pad: 12px 14px;
+  --field-size: 16px;
+  --field-leading: 1.4;
+  --field-max-h: min(40vh, 280px); /* about ten lines, then it scrolls */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface-page: #040b39;
+    --surface-card: #06185b;
+    --surface-field: #040b39;
+    --surface-said: #0e2a7a;
+    --surface-code: #040b39;
+    --text: #f3f2ee;
+    --text-muted: #cbd4e6;
+    --text-faint: #8e9ac4;
+    --border: #2a3b8d;
+    --border-strong: #fdfcf7;
+    --border-faint: #13257a;
+    --action: #fdfcf7;
+    --action-text: #040b39;
+    --link: #fdfcf7;
+    --stamp: #fdfcf7;
+    --strip: url("/rim-dark.svg");
+    --glow: rgba(47, 81, 182, .48);
+    --ok: #7fae8c;
+    --alert: #e9772b;
+    --urgent: #e9772b;
+    --urgent-text: #040b39;
+    --key-face: #0b2270;
+    --key-edge: #2a3b8d;
+    --key-base: #fdfcf7;
+    --key-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+  }
+}
+
+* { box-sizing: border-box; }
+/* the window scrolls the list of projects under the fixed masthead; --masthead-h is measured in app.js */
+html { scroll-padding-top: var(--masthead-h, 104px); }
+html, body { background: var(--surface-page); }
+body { color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.4; margin: 0; min-height: 100dvh;
+  padding-top: var(--masthead-h, 104px); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--surface-said); }
+h1, h2, p, dl, dd { margin: 0; }
+a { color: var(--link); }
+button, textarea { font: inherit; color: inherit; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+code { font-family: var(--mono); font-size: .9em; }
+
+/* the glaze glow: a stretched, blurred blue behind the wordmark, project names and card text */
+.brand span, .project-name, .task {
+  text-shadow: calc(-1 * var(--glow-x)) 0 var(--glow-blur) var(--glow), var(--glow-x) 0 var(--glow-blur) var(--glow); }
+
+/* hand-drawn solid edges: fill and border live on ::before, roughened by the #edge filter, so text stays crisp */
+.card::before, .sheet::before, .btn::before, .response-wrap::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; filter: url(#edge); pointer-events: none; }
+
+/* ------------------------------------------------------------ the stamped strip */
+/* the strip and the header stay at the top together */
+/* fixed, not sticky: it stays put while the page bounces (macOS overscroll) under it */
+.masthead { position: fixed; top: 0; left: 0; right: 0; z-index: 30; background: var(--surface-page); }
+.rim { position: relative; z-index: 31; height: 60px; margin-bottom: -18px; pointer-events: none;
+  background: var(--strip) repeat-x 0 0 / 3840px 60px; } /* one image wider than most screens: no tile joins */
+
+/* ------------------------------------------------------------ header */
+.top { position: relative; z-index: 30; display: flex; align-items: center; gap: 18px;
+  width: min(880px, calc(100% - 44px)); margin: 0 auto; padding: 22px 0 12px; background: var(--surface-page); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 21px; line-height: 1; letter-spacing: -.03em; }
+.brand img { display: block; width: 28px; height: 28px; }
+.summary { font-size: 11.5px; color: var(--text-muted); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-transform: uppercase; letter-spacing: .04em; }
+.summary b { color: var(--stamp); font-weight: 700; }
+.top-right { margin-left: auto; display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+.switch { border: 0; background: none; padding: 0; font-size: 11px; color: var(--text-faint); cursor: pointer; transition: color .15s var(--ease);
+  text-transform: uppercase; letter-spacing: .06em; }
+.switch:hover { color: var(--text); }
+.switch.on { color: var(--text-muted); }
+.icon-switch { display: inline-flex; padding: 2px; }
+.icon { display: block; flex-shrink: 0; }
+.live { display: inline-flex; align-items: center; gap: 6px; font: 11px var(--mono); color: var(--text-faint);
+  text-transform: uppercase; letter-spacing: .06em; }
+.live .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.live.off { color: var(--alert); }
+.live.off .dot { background: var(--alert); }
+
+/* ------------------------------------------------------------ list of projects */
+.page { width: min(880px, calc(100% - 44px)); margin: 0 auto; padding: 0 0 50vh; } /* room to center the last card */
+/* rows spaced by margins, not a grid gap, so a row that folds away (the message box) takes its space with it */
+.project { padding: 30px 0 36px; display: grid; }
+.project > * + * { margin-top: 16px; }
+.project + .project { background: radial-gradient(circle, var(--stamp) 1.8px, transparent 2.3px) 0 0 / 12px 5px repeat-x; }
+.clean + .project { background: none; }
+.project.idle { padding: 12px 0; }
+.project.idle .project-name { color: var(--text-faint); font-weight: 400; text-shadow: none; }
+.project-head { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.project-name { font-size: 18px; font-weight: 700; letter-spacing: -.015em; min-width: 0; flex: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 24px 70px; margin: -24px -70px; } /* room for the glow, which overflow: hidden would clip */
+/* each project is stamped with a drop; an idle one is a faint stamp */
+.project-name::before { content: ""; display: inline-block; width: 11px; height: 15px; margin-right: 10px; vertical-align: -1px;
+  background: var(--stamp);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-6 -11 12 21'%3E%3Cpath d='M0.4 -10.5 C-0.6 -9.2 0.9 -7.6 2.6 -5.6 C5 -2.9 6.3 0.3 5.7 3.6 C5 7.2 2.4 9.3 -0.6 9.1 C-3.9 8.9 -6 6.2 -5.8 2.7 C-5.6 -0.6 -3.3 -3.4 -1.6 -5.9 C-0.6 -7.4 -0.9 -9 0.4 -10.5 Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-6 -11 12 21'%3E%3Cpath d='M0.4 -10.5 C-0.6 -9.2 0.9 -7.6 2.6 -5.6 C5 -2.9 6.3 0.3 5.7 3.6 C5 7.2 2.4 9.3 -0.6 9.1 C-3.9 8.9 -6 6.2 -5.8 2.7 C-5.6 -0.6 -3.3 -3.4 -1.6 -5.9 C-0.6 -7.4 -0.9 -9 0.4 -10.5 Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.project.idle .project-name::before { background: var(--text-faint); }
+/* a project without cards selected with ⌃j/⌃k (to message it) */
+.project.idle.current .project-name { color: var(--text); }
+.project.idle.current .project-name::before { background: var(--stamp); }
+/* who of the project's agents follows its events now */
+.listening { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; font-size: 11.5px; color: var(--ok); white-space: nowrap; }
+.listening.none { color: var(--text-faint); }
+/* how many of the project's cards are deferred, and when the first comes back */
+.deferred-note { font-size: 11px; color: var(--text-faint); white-space: nowrap; flex-shrink: 0; }
+/* the lock: the overdue card in front, the rest blurred and out of reach until it is sent back */
+.project, .project > *, .clean { transition: filter .4s var(--ease), opacity .4s var(--ease); }
+body.locked .project:not(.lock-host), body.locked .lock-host > :not(.stack), body.locked .clean {
+  filter: blur(5px); opacity: .4; pointer-events: none; user-select: none; }
+body.locked .lock-host .card.current::before { border-color: var(--urgent); }
+
+/* the box for a message to the project */
+.say { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-inline: calc(2 * var(--peek)); } /* as wide as the cards */
+.say .response-wrap { flex: 1; }
+.say .shots { flex-basis: 100%; }
+.say-input { display: block; width: 100%; padding: 10px 14px; font: inherit; font-size: 15px; color: var(--text); background: transparent;
+  border: 2px solid transparent; border-radius: var(--r-sm); outline: none; }
+.say-input::placeholder { color: var(--text-faint); }
+/* its keys, like a card's: ↵ sends, ⌃m again or esc closes; shown while it is open (see the key caps below) */
+.say .cap.cap-close { right: 36px; --tilt: 5deg; }
+.say.folding .cap { opacity: 0; transform: translateY(4px) rotate(0deg) scale(.6); transition: none; }
+.empty { padding: 48px 0; color: var(--text-muted); }
+/* nothing on the plate: the whole plate, clean in the middle */
+.clean { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 48px 0 44px; color: var(--text-muted); font-size: 17px; }
+.clean img { width: 184px; height: 184px; display: block; }
+
+/* ------------------------------------------------------------ the tiny chart */
+.spark { display: inline-flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.spark svg { display: block; overflow: visible; }
+.spark polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.l-open { stroke: var(--stamp); }
+.l-closed { stroke: var(--text-faint); }
+.legend { font-size: 11.5px; color: var(--text-faint); white-space: nowrap; }
+.k-open { color: var(--stamp); font-weight: 600; }
+
+/* ------------------------------------------------------------ the stack: front card, queued ones show on the right */
+/* room for the most queued cards that peek out (--max-sheets, MAX_SHEETS in markup.js), whether or not they are
+   there, so a card never changes width when cards join or leave its queue; the card and its peeking queue sit
+   centered in it */
+.stack { position: relative; isolation: isolate;
+  margin-left: calc((var(--max-sheets) - var(--depth)) * var(--peek) / 2);
+  margin-right: calc((var(--max-sheets) + var(--depth)) * var(--peek) / 2); }
+/* the card on top of a stack shows at its full size, conversation included */
+.card { position: relative; z-index: 10; border-radius: var(--r); padding: 28px 32px 24px;
+  display: grid; gap: 20px; min-width: 0;
+  transition: opacity .18s var(--ease), transform .18s var(--ease); }
+.card::before { background: var(--surface-card); border: 2px solid var(--border); }
+.card.current::before { border-color: var(--border-strong); }
+.card.enter { animation: card-in .28s var(--ease) both; }
+.card.leaving { opacity: 0; transform: translateX(-14px); }
+@keyframes card-in { from { opacity: 0; transform: translateX(12px); } }
+.card.from-right { animation: from-right .24s var(--ease) both; }
+.card.from-left { animation: from-left .24s var(--ease) both; }
+@keyframes from-right { from { opacity: .3; transform: translateX(22px); } }
+@keyframes from-left { from { opacity: .3; transform: translateX(-22px); } }
+.card.bump-r { animation: bump-r .22s var(--ease); }
+.card.bump-l { animation: bump-l .22s var(--ease); }
+@keyframes bump-r { 40% { transform: translateX(5px); } }
+@keyframes bump-l { 40% { transform: translateX(-5px); } }
+/* queued cards: the size of the card on top, peeking out on the right */
+.sheet { position: absolute; inset: 0; z-index: calc(10 - var(--d)); pointer-events: none; isolation: isolate;
+  transform: translate(calc(var(--d) * var(--peek)), calc(var(--d) * 3px)); border-radius: var(--r); }
+.sheet::before { background: var(--surface-card); border: 2px solid var(--border); }
+
+/* ------------------------------------------------------------ card contents */
+.task { font-size: 22px; font-weight: 500; line-height: 1.4; letter-spacing: -.015em; overflow-wrap: anywhere; text-wrap: pretty; }
+/* a conversation: earlier messages as the card showed them, the person's responses as the box they typed in */
+/* "N earlier": the fold in a long conversation, between the first ask and the message the latest one answers */
+.earlier { justify-self: start; padding: 2px 0; font-size: 12px; letter-spacing: .04em; color: var(--text-faint);
+  background: none; border: 0; border-bottom: 1px dashed currentColor; cursor: pointer; }
+.earlier:hover, .card.current .earlier { color: var(--text-muted); }
+.earlier .cap { right: -30px; }
+.unfolded { display: grid; gap: 20px; }
+.task.past { color: var(--text-muted); }
+/* a response you sent earlier on this card: like the box you typed it in, it scrolls past the same height */
+.said { max-height: var(--field-max-h); overflow-y: auto; overscroll-behavior: contain; padding: var(--field-pad);
+  font-size: var(--field-size); line-height: var(--field-leading); color: var(--text); background: var(--surface-said);
+  border-radius: var(--r-sm); overflow-wrap: anywhere; }
+/* a card back from a defer: the note the person left with it, one of their messages, marked with the alarm clock */
+.back-note { display: flex; align-items: baseline; gap: 10px; }
+.back-note svg { flex-shrink: 0; align-self: center; color: var(--text-faint); }
+/* the Markdown subset (markdown.js): paragraphs, lists, code, bold, italics */
+.md { display: grid; gap: .45em; min-width: 0; }
+.md p, .md ul, .md ol, .md pre { margin: 0; }
+.md ul, .md ol { padding-left: 1.3em; display: grid; gap: .15em; }
+.md li::marker { color: var(--text-faint); }
+.md strong { font-weight: 700; }
+.md code { font-family: var(--mono); font-size: .82em; padding: .1em .35em; border-radius: 5px;
+  background: var(--surface-code); border: 1px solid var(--border-faint); }
+.md pre { padding: .6em .8em; border-radius: var(--r-sm); background: var(--surface-code); border: 1px solid var(--border-faint);
+  overflow-x: auto; }
+.md pre code { padding: 0; border: 0; background: none; font-size: .72em; white-space: pre; }
+.response-wrap { position: relative; isolation: isolate; border-radius: var(--r-sm); }
+.response-wrap::before { background: var(--surface-field); border: 2px solid var(--border); }
+.response-wrap:focus-within::before { border-color: var(--border-strong); }
+/* grows with what you type up to about ten lines, then scrolls */
+.response { position: relative; z-index: 1; display: block; width: 100%; padding: var(--field-pad); resize: none; overflow-y: auto;
+  max-height: var(--field-max-h); min-height: 48px; font-size: var(--field-size); line-height: var(--field-leading);
+  color: var(--text); background: transparent; border: 2px solid transparent; border-radius: var(--r-sm); outline: none; }
+/* behind the box (whose background is transparent): the same text, unseen, to light up a defer command */
+.response-mirror { position: absolute; inset: 0; z-index: 0; padding: var(--field-pad); border: 2px solid transparent; overflow: hidden;
+  max-height: var(--field-max-h); font-size: var(--field-size); line-height: var(--field-leading); white-space: pre-wrap;
+  overflow-wrap: break-word; color: transparent; pointer-events: none; }
+/* a defer command, in the waiting label's orange: one flat highlight, a little wider than the words */
+.defer-mark { color: inherit; border-radius: 4px; --hl: color-mix(in srgb, var(--urgent) 20%, transparent);
+  background: var(--hl); box-shadow: -3px 0 0 2px var(--hl), 3px 0 0 2px var(--hl);
+  box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+/* still being typed: the mirror draws the text, the letters you typed glimmer, and the suggestion is fainter */
+.response-wrap.cmd-typing .response { color: transparent; caret-color: var(--text); }
+.response-wrap.cmd-typing .response-mirror { color: var(--text); }
+.cmd-typing .defer-typed { color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: linear-gradient(90deg, var(--text) 35%, color-mix(in srgb, var(--urgent) 75%, var(--text)) 50%, var(--text) 65%);
+  background-size: 250% 100%; animation: glimmer .9s linear infinite; }
+.defer-ghost { display: inline-block; vertical-align: top; overflow: hidden; white-space: pre;
+  color: color-mix(in srgb, var(--urgent) 70%, transparent); }
+@keyframes glimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .cmd-typing .defer-typed { animation: none; } }
+/* the badge sits on the highlight's top right corner (it is at the baseline, right after the command) */
+.defer-badge { position: relative; display: inline-block; width: 0; }
+.defer-badge .icon { position: absolute; left: 3px; top: -27px; box-sizing: content-box; padding: 2px; border-radius: 50%;
+  color: var(--surface-field); background: var(--urgent); }
+.defer-tab { position: absolute; left: -8px; top: -30px; min-width: 0; padding: 0 4px 1px; font-size: 10px; line-height: 1.4;
+  transform: rotate(-8deg); }
+.response.nudge { animation: nudge .3s var(--ease); }
+@keyframes nudge { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+.response::placeholder { color: var(--text-faint); }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+/* how long the card has waited: --urgency (0 to 1, set by markup.js on a log scale) takes it from faint through
+   the text color to orange, heavier and a little bigger; past the shouting point it is an orange label */
+.when { --u: var(--urgency, 0); margin-right: auto; white-space: nowrap;
+  font-size: calc(12.5px + var(--u) * 3px); font-weight: calc(400 + var(--u) * 400);
+  color: color-mix(in srgb, color-mix(in srgb, var(--text-faint), var(--text) calc(clamp(0, var(--u) * 2, 1) * 100%)),
+    var(--urgent) calc(clamp(0, var(--u) * 2 - 1, 1) * 100%));
+  transition: color .4s var(--ease), font-size .4s var(--ease); }
+.when.shout { color: var(--urgent-text); background: var(--urgent); padding: 3px 10px; border-radius: 6px; }
+/* ⌃h ⌃l: on the corner where the queued cards peek out */
+.card .queue-key { position: absolute; top: 0; right: 0; width: 0; height: 0; }
+.queue-key .cap { top: -12px; right: -14px; }
+/* pasted images: thumbnails under the box they go with, and in the conversation */
+.shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.shot { position: relative; display: block; line-height: 0; }
+.shot img { height: 64px; max-width: 160px; object-fit: cover; border-radius: var(--r-sm); border: 2px solid var(--border); background: var(--surface-field); }
+a.shot:hover img { border-color: var(--border-strong); }
+.unshot { position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; padding: 0; border-radius: 50%; font: inherit; font-size: 14px; line-height: 18px;
+  color: var(--text); background: var(--surface-card); border: 2px solid var(--border); cursor: pointer; }
+.unshot:hover { border-color: var(--border-strong); }
+
+/* ------------------------------------------------------------ buttons and keys */
+.btn { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font-size: 14.5px; font-weight: 600;
+  cursor: pointer; text-decoration: none; white-space: nowrap; transition: opacity .15s var(--ease); }
+.btn::before { border: 2px solid var(--border); }
+.card.current .btn::before, .btn:hover::before { border-color: var(--border-strong); }
+.btn.primary { color: var(--action-text); font-weight: 700; }
+.btn.primary::before { background: var(--action); border-color: var(--action); }
+/* a disabled button fades, but not its keycap: the key still says what it will do */
+.btn:disabled { cursor: default; }
+.btn:disabled::before, .btn:disabled > :not(.cap) { opacity: .4; }
+.btn:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
+/* a key: a little keycap with a stamped bottom edge */
+kbd { display: inline-block; min-width: 20px; padding: 1px 6px 2px; text-align: center;
+  font: 600 12px/1.5 var(--mono); color: var(--text); background: var(--key-face);
+  border: 1px solid var(--key-edge); border-bottom: 2.5px solid var(--key-base); border-radius: 5px; box-shadow: var(--key-shadow); }
+
+/* floating key caps in a control's top-right corner: hidden until they apply, then they pop in tilted by --tilt:
+   on the selected card, on the selected project's Message button, and in an open message box */
+.has-cap { position: relative; }
+.cap { --tilt: -8deg; position: absolute; top: -10px; right: -8px; z-index: 2; pointer-events: none; white-space: nowrap;
+  opacity: 0; transform: translateY(4px) rotate(0deg) scale(.6);
+  transition: opacity .16s ease, transform .22s cubic-bezier(.3, 1.5, .5, 1); }
+.card.current .cap, .project.current .say-btn .cap, .say .cap { opacity: 1; transform: translateY(0) rotate(var(--tilt)) scale(1); }
+.response-wrap .cap { top: -10px; right: -6px; }
+.card.current .foot .cap { transition-delay: .04s; }
+.btn.primary .cap { --tilt: 6deg; }
+/* the Message button in a project's header: smaller; its key shows on the selected card's project */
+.btn.say-btn { height: 32px; padding: 0 14px; font-size: 13px; flex-shrink: 0; }
+.project.current .say-btn::before, .say-btn[aria-expanded="true"]::before { border-color: var(--border-strong); }
+.say-btn .cap { top: -15px; right: -18px; } /* off the button's word */
+
+/* ------------------------------------------------------------ keyboard help */
+.help { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px;
+  background: color-mix(in srgb, var(--surface-page) 70%, transparent); backdrop-filter: blur(2px);
+  opacity: 0; visibility: hidden; transition: opacity .18s var(--ease), visibility 0s .18s; }
+.help.open { opacity: 1; visibility: visible; transition: opacity .18s var(--ease); }
+.help .help-box { transform: translateY(8px) scale(.98); transition: transform .22s var(--ease); }
+.help.open .help-box { transform: none; }
+.help-box { width: min(360px, 100%); background: var(--surface-card); border: 2px solid var(--border); border-radius: var(--r);
+  padding: 18px 20px; display: grid; gap: 10px; }
+.help-box h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); }
+.help-box dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 10px; align-items: center; font-size: 14px; }
+.help-box dt { white-space: nowrap; display: flex; gap: 4px; align-items: center; }
+.help-box p { font-size: 13px; color: var(--text-muted); }
+
+/* ------------------------------------------------------------ toast */
+/* in the corner, beside the list rather than over the next card */
+.toast { position: fixed; right: 20px; bottom: 20px; max-width: min(360px, calc(100vw - 32px));
+  background: var(--text); color: var(--surface-page); padding: 10px 16px; border-radius: var(--r-sm); font-size: 13px; font-weight: 600; z-index: 40; }
+.toast.err { background: var(--alert); color: var(--surface-page); }
+.toast:not([hidden]) { animation: toast-in .2s var(--ease); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation: none !important; }
+}
+@media (max-width: 600px) {
+  .top, .page { width: calc(100% - 32px); }
+  .top { padding: 16px 0 10px; gap: 12px; }
+  .brand { font-size: 19px; }
+  .live-text, .legend, #keys, .cap { display: none; }
+  :root { --peek: 5px; }
+}
+

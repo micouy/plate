@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Plate</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+    <filter id="edge" x="-3%" y="-12%" width="106%" height="124%"><feTurbulence type="fractalNoise" baseFrequency="0.01" numOctaves="2" seed="9"></feTurbulence><feDisplacementMap in="SourceGraphic" scale="2.3" xChannelSelector="R" yChannelSelector="G"></feDisplacementMap></filter>
+  </svg>
+  <div class="masthead">
+    <div class="rim" aria-hidden="true"></div>
+    <header class="top">
+      <div class="brand"><img src="/favicon.svg" width="24" height="24" alt=""><span>Plate</span></div>
+      <div class="summary mono" id="summary"></div>
+      <div class="top-right">
+        <button class="switch icon-switch" type="button" id="sound"></button>
+        <button class="switch icon-switch" type="button" id="notify"></button>
+        <button class="switch mono" type="button" id="keys">keys</button>
+        <span class="live" id="live" title="Live updates"><span class="dot"></span><span class="live-text">live</span></span>
+        <a class="btn" id="chat" hidden target="_blank" rel="noopener">Open chat</a>
+      </div>
+    </header>
+  </div>
+  <main class="page" id="list"></main>
+  <!-- the keys keys.js handles; change both together -->
+  <div class="help" id="help">
+    <div class="help-box" role="dialog" aria-label="Keyboard shortcuts">
+      <h2>Keyboard</h2>
+      <p>Just type: the selected card's response box always has focus.</p>
+      <dl>
+        <dt><kbd>↵</kbd></dt><dd>send back (<kbd>⇧</kbd> <kbd>↵</kbd> new line)</dd>
+        <dt><kbd class="ctrl">⌃</kbd> <kbd>j</kbd> <kbd>k</kbd></dt><dd>next / previous project (also those without cards)</dd>
+        <dt><kbd class="ctrl">⌃</kbd> <kbd>h</kbd> <kbd>l</kbd></dt><dd>previous / next card in its queue</dd>
+        <dt><kbd class="ctrl">⌃</kbd> <kbd>o</kbd></dt><dd>open the link</dd>
+        <dt><kbd class="ctrl">⌃</kbd> <kbd>u</kbd></dt><dd>earlier conversation of a long card; again to read further up, then to fold it</dd>
+        <dt><kbd class="ctrl">⌃</kbd> <kbd>m</kbd></dt><dd>message the agents on the project (again, or <kbd>esc</kbd>, to close)</dd>
+        <dt><kbd class="ctrl">⌃</kbd> <kbd>/</kbd></dt><dd>this help</dd>
+        <dt><kbd>⌘</kbd> <kbd>v</kbd></dt><dd>paste an image into a response or message (or drop one)</dd>
+      </dl>
+      <p>Not now? End a response with <code>remind me fri 14:00</code> (or <code>remind in 2h</code>, <code>defer until 5 dec</code>) and <kbd>↵</kbd> defers the card until then. <kbd>tab</kbd> finishes what you started, e.g. <code>remind</code> as <code>remind me in 30 min</code>.</p>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

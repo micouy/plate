@@ -1,0 +1,122 @@
+# Every push to main and every version tag is tested, built for macOS and Linux, and published as the
+# `latest` release (replaced each time). Asset names follow `uname`, so one install command fits every
+# machine. A version tag (`v0.2.0`, matching the version in Cargo.toml) is also released under its own
+# name and published to crates.io as `plate-cli`, through trusted publishing (no stored token).
+#
+# Jobs get only the permissions they need: building runs the dependencies' code, so it can't write
+# anything. Release builds don't use a cache that other runs could have filled. Actions are pinned to
+# commits; Dependabot keeps the pins current.
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # one run per branch or tag at a time; a newer push waits rather than cutting a release short
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          # one macOS runner builds both Macs: they are scarce, and Intel builds fine on Apple silicon
+          - { os: macos-latest, builds: "aarch64-apple-darwin:plate-darwin-arm64 x86_64-apple-darwin:plate-darwin-x86_64" }
+          - { os: ubuntu-22.04, builds: "x86_64-unknown-linux-gnu:plate-linux-x86_64" }
+          - { os: ubuntu-22.04-arm, builds: "aarch64-unknown-linux-gnu:plate-linux-aarch64" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: |
+          for build in ${{ matrix.builds }}; do
+            target=${build%%:*} asset=${build##*:}
+            rustup target add "$target"
+            cargo build --release --locked --target "$target"
+            tar -czf "$asset.tar.gz" -C "target/$target/release" plate
+          done
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: ${{ matrix.os }}
+          path: plate-*.tar.gz
+
+  # the archives with their checksums, and a signed statement that this workflow built them
+  # (`gh attestation verify <archive> --repo micouy/plate`)
+  package:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum plate-*.tar.gz > SHA256SUMS
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-path: dist/plate-*.tar.gz
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: dist
+          path: dist/*
+
+  latest:
+    needs: package
+    runs-on: ubuntu-22.04
+    concurrency: latest # main and a tag on the same commit both replace it, one after the other
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: dist
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create latest dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Plate (latest)" --notes "Built from $GITHUB_SHA."
+
+  version:
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write # trusted publishing: GitHub's OIDC token buys a short-lived crates.io token
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match version $version in Cargo.toml"; exit 1
+          fi
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: dist
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Plate $GITHUB_REF_NAME" --generate-notes --latest=false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
