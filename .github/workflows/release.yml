@@ -1,0 +1,65 @@
+# Every push to main is tested, built for macOS and Linux, and published as the `latest` release
+# (replaced each time). Asset names follow `uname`, so one install command fits every machine.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          # one macOS runner builds both Macs: they are scarce, and Intel builds fine on Apple silicon
+          - { os: macos-latest, builds: "aarch64-apple-darwin:plate-darwin-arm64 x86_64-apple-darwin:plate-darwin-x86_64" }
+          - { os: ubuntu-22.04, builds: "x86_64-unknown-linux-gnu:plate-linux-x86_64" }
+          - { os: ubuntu-22.04-arm, builds: "aarch64-unknown-linux-gnu:plate-linux-aarch64" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          for build in ${{ matrix.builds }}; do
+            target=${build%%:*} asset=${build##*:}
+            rustup target add "$target"
+            cargo build --release --locked --target "$target"
+            tar -czf "$asset.tar.gz" -C "target/$target/release" plate
+          done
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.os }}
+          path: plate-*.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create latest dist/*.tar.gz --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Plate (main)" --notes "Built from $GITHUB_SHA."
