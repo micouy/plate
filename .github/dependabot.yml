@@ -1,0 +1,22 @@
+# Weekly updates for the Rust dependencies and the pinned actions. An update is proposed only once its
+# version has been out for a week, so a malicious or broken release has time to be caught and yanked.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,40 @@
+[package]
+name = "plate-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Collects what your coding agents need from you on one local page, and hands your answers back to them"
+license = "MIT"
+repository = "https://github.com/micouy/plate"
+readme = "README.md"
+keywords = ["agents", "cli", "claude", "codex", "tasks"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["media/", "plate_app/", ".github/"]
+
+[lib]
+name = "plate"
+
+[[bin]]
+name = "plate"
+path = "src/main.rs"
+
+[dependencies]
+async-stream = "0.3"
+axum = "0.7"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+indexmap = { version = "2", features = ["serde"] }
+rand = "0.8"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+strip = true
