@@ -7,7 +7,9 @@ use chrono::Local;
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Map, Value};
 
-use crate::model::{self, parse_time, TASK_MAX};
+use crate::time::parse_time;
+use crate::models::TASK_MAX;
+use crate::requests;
 
 const EPILOG_MAIN: &str = "\
 New here? Run `plate skill` for how to use Plate well.
@@ -814,7 +816,7 @@ fn label(who: &Who) -> Option<String> {
 
 /// Who you are, for anything that changes the plate: required.
 fn agent(who: &Who) -> Result<String, ApiError> {
-    model::agent_label(label(who).as_deref()).map_err(|e| usage(e.message))
+    requests::agent_label(label(who).as_deref()).map_err(|e| usage(e.message))
 }
 
 /// `LABEL=URL`, or a bare URL (its own label). The label ends at the `=` before `http`, so URLs keep theirs.
@@ -1149,9 +1151,9 @@ mod tests {
 
     #[test]
     fn the_person_label_is_reserved() {
-        assert_eq!(model::PERSON, "@person");
-        assert!(model::agent_label(Some("@person")).is_err());
-        assert!(model::agent_label(Some("")).is_err());
-        assert_eq!(model::agent_label(Some(" ci ")).ok().unwrap(), "ci");
+        assert_eq!(crate::models::PERSON, "@person");
+        assert!(requests::agent_label(Some("@person")).is_err());
+        assert!(requests::agent_label(Some("")).is_err());
+        assert_eq!(requests::agent_label(Some(" ci ")).ok().unwrap(), "ci");
     }
 }
