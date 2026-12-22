@@ -51,6 +51,8 @@ pub struct App {
     pub ping_every: Duration,
     /// How long GET /api/ui waits for a change before answering anyway.
     pub ui_wait: Duration,
+    /// Extra Host/Origin names accepted besides loopback (from `$PLATE_ALLOWED_HOSTS`).
+    pub allowed_hosts: Vec<String>,
 }
 
 impl App {
@@ -62,6 +64,7 @@ impl App {
             quiet: false,
             ping_every: Duration::from_secs(15),
             ui_wait: Duration::from_secs(25),
+            allowed_hosts: Vec::new(),
         }
     }
 }
@@ -132,15 +135,23 @@ pub fn serve(port: Option<u16>) -> std::result::Result<(), String> {
     };
     let db = db_path()?;
     let _lock = lock(&db, port)?; // held until the daemon exits
+    // `$PLATE_BIND`, else loopback: bind another interface (e.g. 0.0.0.0) to serve a tailnet.
+    let bind = std::env::var("PLATE_BIND").ok().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).unwrap_or_else(|| "127.0.0.1".to_string());
+    // `$PLATE_ALLOWED_HOSTS`, comma-separated: extra Host/Origin names accepted besides loopback.
+    let allowed_hosts: Vec<String> = std::env::var("PLATE_ALLOWED_HOSTS")
+        .ok()
+        .map(|s| s.split(',').map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()).collect())
+        .unwrap_or_default();
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async move {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        let listener = tokio::net::TcpListener::bind((bind.as_str(), port))
             .await
-            .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+            .map_err(|e| format!("cannot listen on {bind}:{port}: {e}"))?;
         let store = Arc::new(Store::open(Some(db))?);
         let addr = listener.local_addr().map_err(|e| e.to_string())?;
         let mut app = App::new(store.clone(), addr.port());
         app.chat_url = std::env::var("PLATE_CHAT_URL").ok().filter(|u| !u.is_empty());
+        app.allowed_hosts = allowed_hosts;
         eprintln!("plated listening on http://{addr}/ (db {})", store.path.display());
         let beating = store.clone();
         tokio::spawn(async move {
@@ -220,8 +231,9 @@ fn plate_error(e: &PlateError) -> Response {
 
 // ------------------------------------------------------------------ guards and parsing
 
-fn loopback_ok(headers: &HeaderMap, port: u16) -> bool {
-    let names = ["127.0.0.1", "localhost", "[::1]"];
+fn loopback_ok(headers: &HeaderMap, port: u16, allowed_hosts: &[String]) -> bool {
+    let mut names: Vec<String> = ["127.0.0.1", "localhost", "[::1]"].iter().map(|n| n.to_string()).collect();
+    names.extend(allowed_hosts.iter().cloned());
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_lowercase();
     if !names.iter().any(|n| host == *n || host == format!("{n}:{port}")) {
         return false;
@@ -390,7 +402,7 @@ async fn dispatch(app: &App, method: Method, uri: &Uri, headers: &HeaderMap, bod
     if method == Method::DELETE {
         return error(405, "method not allowed (the log is append-only; send back, cancel or archive instead)", &none);
     }
-    if !loopback_ok(headers, app.port) {
+    if !loopback_ok(headers, app.port, &app.allowed_hosts) {
         return error(403, "only loopback Host/Origin allowed", &none);
     }
     let method = if method == Method::HEAD { Method::GET } else { method };

@@ -74,14 +74,16 @@ To build it yourself instead, with a Rust toolchain ([rustup.rs](https://rustup.
 cargo install --git https://github.com/micouy/plate   # installs `plate` into ~/.cargo/bin
 ```
 
-The daemon listens on loopback only and refuses other hosts and origins. Settings:
+The daemon listens on loopback only and refuses other hosts and origins by default. Settings:
 
-| Variable         | Default             | Meaning                                  |
-| ---------------- | ------------------- | ---------------------------------------- |
-| `PLATE_PORT`     | `4340`              | Port of the daemon                       |
-| `PLATE_DB`       | `~/.plate/plate.db` | The event log                            |
-| `PLATE_ACTOR`    | none                | The agent's label (or `--as LABEL`)      |
-| `PLATE_CHAT_URL` | none                | Shows an "Open chat" button in the UI    |
+| Variable              | Default             | Meaning                                                            |
+| --------------------- | ------------------- | ------------------------------------------------------------------ |
+| `PLATE_PORT`          | `4340`              | Port of the daemon                                                 |
+| `PLATE_BIND`          | `127.0.0.1`         | Address to bind (e.g. `0.0.0.0` to serve a tailnet)                |
+| `PLATE_ALLOWED_HOSTS` | none                | Comma-separated extra `Host`/`Origin` names accepted (e.g. `kurczak`) |
+| `PLATE_DB`            | `~/.plate/plate.db` | The event log                                                      |
+| `PLATE_ACTOR`         | none                | The agent's label (or `--as LABEL`)                                |
+| `PLATE_CHAT_URL`      | none                | Shows an "Open chat" button in the UI                              |
 
 ## Use it with your agents
 
