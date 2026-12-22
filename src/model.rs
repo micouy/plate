@@ -439,28 +439,75 @@ pub fn replay<'a>(events: impl IntoIterator<Item = &'a Event>) -> std::result::R
 
 // ------------------------------------------------------------------ validation
 
-const ITEM_FIELDS: &[&str] = &["task", "link", "project", "from", "watchers"];
-const PROJECT_CREATE_FIELDS: &[&str] = &["id", "name", "watchers"];
-const PROJECT_PATCH_FIELDS: &[&str] = &["name", "watchers"];
-
-fn object<'a>(body: &'a Value, allowed: &[&str], what: &str) -> Result<&'a Map<String, Value>> {
-    static EMPTY: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
-    let map = match body {
-        Value::Object(m) => m,
-        Value::Null => EMPTY.get_or_init(Map::new),
-        _ => return Err(PlateError::invalid(format!("{what}: body must be a JSON object"))),
+/// A request body parsed into its struct; unknown fields are refused, so each endpoint names its fields once.
+/// A request body read into its struct (`TryFrom<&Value>`, so a handler writes `ItemCreate::try_from(body)?`);
+/// unknown fields are refused.
+macro_rules! from_body {
+    ($body:ty, $what:literal) => {
+        impl TryFrom<&Value> for $body {
+            type Error = PlateError;
+            fn try_from(body: &Value) -> Result<Self> {
+                let body = if body.is_null() { json!({}) } else { body.clone() };
+                serde_json::from_value(body).map_err(|e| PlateError::invalid(format!("{}: {e}", $what)))
+            }
+        }
     };
-    let unknown: Vec<&str> = map.keys().map(String::as_str).filter(|k| !allowed.contains(k)).collect();
-    if !unknown.is_empty() {
-        let mut allowed: Vec<&str> = allowed.to_vec();
-        allowed.sort_unstable();
-        let allowed = if allowed.is_empty() { "none".to_string() } else { allowed.join(", ") };
-        return Err(PlateError::invalid(format!(
-            "{what}: unknown field(s): {}; allowed: {allowed}",
-            unknown.join(", ")
-        )));
+}
+
+from_body!(ItemCreate, "card");
+from_body!(ItemPatch, "card update");
+from_body!(ReplyBody, "reply");
+from_body!(SendBack, "send back");
+from_body!(CancelBody, "cancel");
+from_body!(DeferBody, "defer");
+from_body!(ProjectCreate, "project");
+from_body!(ProjectPatch, "project update");
+from_body!(ProjectMessageBody, "message");
+
+/// A field a request may omit (leave it), set to null (clear it) or set to a value.
+#[derive(Default)]
+enum Field<T> {
+    #[default]
+    Absent,
+    Null,
+    Value(T),
+}
+
+impl<T> Field<T> {
+    fn absent(&self) -> bool {
+        matches!(self, Field::Absent)
     }
-    Ok(map)
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        Ok(match Option::<T>::deserialize(d)? {
+            Some(v) => Field::Value(v),
+            None => Field::Null,
+        })
+    }
+}
+
+/// A card's one link (`{label, url}`); a list, not an object, is refused with its own message.
+struct LinkBody(LinkRequest);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkRequest {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for LinkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let value = Value::deserialize(d)?;
+        if !value.is_object() {
+            return Err(serde::de::Error::custom("link must be an object {label, url} (one link, not a list)"));
+        }
+        serde_json::from_value(value).map(LinkBody).map_err(serde::de::Error::custom)
+    }
 }
 
 /// Text the person or an agent writes may hold line breaks and tabs, but nothing that hides or reorders what is
@@ -491,14 +538,13 @@ fn one_line(s: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn text(value: Option<&Value>, name: &str, required: bool, max_len: usize) -> Result<Option<String>> {
-    let s = match value {
-        None | Some(Value::Null) => {
-            return if required { Err(PlateError::invalid(format!("{name} is required"))) } else { Ok(None) };
-        }
-        Some(Value::String(s)) => s.trim(),
-        Some(_) => return Err(PlateError::invalid(format!("{name} must be a string"))),
+/// Trimmed text, validated: present when required, not empty, within `max_len`, no hidden characters.
+fn checked_text(value: Option<String>, name: &str, required: bool, max_len: usize) -> Result<Option<String>> {
+    let raw = match value {
+        None => return if required { Err(PlateError::invalid(format!("{name} is required"))) } else { Ok(None) },
+        Some(s) => s,
     };
+    let s = raw.trim();
     if s.is_empty() {
         return if required { Err(PlateError::invalid(format!("{name} must not be empty"))) } else { Ok(None) };
     }
@@ -511,37 +557,33 @@ fn text(value: Option<&Value>, name: &str, required: bool, max_len: usize) -> Re
 }
 
 /// One line of text: a name, a link's label or url.
-fn line(value: Option<&Value>, name: &str, required: bool, max_len: usize) -> Result<Option<String>> {
-    let s = text(value, name, required, max_len)?;
+fn checked_line(value: Option<String>, name: &str, required: bool, max_len: usize) -> Result<Option<String>> {
+    let s = checked_text(value, name, required, max_len)?;
     if let Some(s) = &s {
         one_line(s, name)?;
     }
     Ok(s)
 }
 
-fn required_text(value: Option<&Value>, name: &str, max_len: usize) -> Result<String> {
-    Ok(text(value, name, true, max_len)?.expect("required text is present"))
-}
-
-/// The one link {label, url} of a card, or None.
-fn link(value: Option<&Value>) -> Result<Option<Link>> {
-    let value = match value {
-        None | Some(Value::Null) => return Ok(None),
-        Some(v @ Value::Object(_)) => v,
-        Some(_) => return Err(PlateError::invalid("link must be an object {label, url} (one link, not a list)")),
-    };
-    let map = object(value, &["label", "url"], "link")?;
-    let url = line(map.get("url"), "link url", true, 2000)?.expect("required");
-    let scheme = url.get(..8).unwrap_or(&url).to_ascii_lowercase();
-    if !(scheme.starts_with("http://") || scheme.starts_with("https://")) {
-        return Err(PlateError::invalid(format!("link url must start with http:// or https:// ({url})")));
+/// A label: one line, within LABEL_MAX, not starting with `@`.
+fn checked_label(value: Option<String>, name: &str) -> Result<Option<String>> {
+    let s = checked_text(value, name, false, LABEL_MAX)?;
+    if let Some(s) = &s {
+        check_label(s, name)?;
     }
-    let label = line(map.get("label"), "link label", false, 80)?.unwrap_or_else(|| url.clone());
-    Ok(Some(Link { label, url }))
+    Ok(s)
 }
 
-fn label(value: Option<&Value>, name: &str) -> Result<Option<String>> {
-    text(value, name, false, LABEL_MAX)?.map(|l| check_label(&l, name).map(|()| l)).transpose()
+impl LinkBody {
+    fn into_link(self) -> Result<Link> {
+        let url = checked_line(self.0.url, "link url", true, 2000)?.expect("required");
+        let scheme = url.get(..8).unwrap_or(&url).to_ascii_lowercase();
+        if !(scheme.starts_with("http://") || scheme.starts_with("https://")) {
+            return Err(PlateError::invalid(format!("link url must start with http:// or https:// ({url})")));
+        }
+        let label = checked_line(self.0.label, "link label", false, 80)?.unwrap_or_else(|| url.clone());
+        Ok(Link { label, url })
+    }
 }
 
 /// A label is 1 to LABEL_MAX characters on one line: letters and digits of any script, spaces and punctuation,
@@ -610,17 +652,15 @@ pub fn may_change_project(project: &Project, actor: &str) -> Result<()> {
 }
 
 /// A list of opaque labels; de-duplicated, order kept.
-fn watchers(value: Option<&Value>) -> Result<Vec<String>> {
-    let list = match value {
-        None | Some(Value::Null) => return Ok(vec![]),
-        Some(Value::Array(list)) => list,
-        Some(_) => return Err(PlateError::invalid("watchers must be a list of labels (strings)")),
-    };
-    let labels = list.iter().map(|v| required_text(Some(v), "watcher", LABEL_MAX)).collect::<Result<Vec<_>>>()?;
-    for l in &labels {
-        check_label(l, "watcher")?;
+fn checked_watchers(list: Option<Vec<String>>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = vec![];
+    for w in list.unwrap_or_default() {
+        let w = checked_label(Some(w), "watcher")?.expect("a watcher is present");
+        if !out.contains(&w) {
+            out.push(w);
+        }
     }
-    Ok(merge_labels(&[&labels]))
+    Ok(out)
 }
 
 pub fn merge_labels(groups: &[&[String]]) -> Vec<String> {
@@ -635,8 +675,8 @@ pub fn merge_labels(groups: &[&[String]]) -> Vec<String> {
     out
 }
 
-fn task(value: Option<&Value>) -> Result<String> {
-    let task = required_text(value, "task", usize::MAX)?;
+fn checked_task(value: Option<String>) -> Result<String> {
+    let task = checked_text(value, "task", true, usize::MAX)?.expect("required");
     let n = task.chars().count();
     if n > TASK_MAX {
         return Err(PlateError::invalid(format!(
@@ -646,8 +686,8 @@ fn task(value: Option<&Value>) -> Result<String> {
     Ok(task)
 }
 
-fn project_ref(value: Option<&Value>, state: &State) -> Result<String> {
-    let id = required_text(value, "project", 64)?;
+fn checked_project(value: Option<String>, state: &State) -> Result<String> {
+    let id = checked_text(value, "project", true, 64)?.expect("required");
     if !is_live(state.projects.get(&id)) {
         return Err(PlateError::invalid(format!("no project '{id}'; create it with `plate project add {id} NAME`")));
     }
@@ -684,30 +724,61 @@ impl ItemFields {
     }
 }
 
-fn item_fields(body: &Map<String, Value>, state: &State) -> Result<ItemFields> {
-    Ok(ItemFields {
-        task: body.get("task").map(|v| task(Some(v))).transpose()?,
-        link: body.get("link").map(|v| link(Some(v))).transpose()?,
-        project: body.get("project").map(|v| project_ref(Some(v), state)).transpose()?,
-        from_: body.get("from").map(|v| label(Some(v), "from")).transpose()?,
-        watchers: body.get("watchers").map(|v| watchers(Some(v))).transpose()?,
-    })
+/// A field present in a patch: absent (leave it), null (clear it) or a value; the value is validated by `build`.
+fn patched<T, U>(field: Field<T>, build: impl FnOnce(Option<T>) -> Result<U>) -> Result<Option<U>> {
+    match field {
+        Field::Absent => Ok(None),
+        Field::Null => build(None).map(Some),
+        Field::Value(v) => build(Some(v)).map(Some),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemCreate {
+    #[serde(default)]
+    task: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    link: Option<LinkBody>,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    watchers: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemPatch {
+    #[serde(default)]
+    task: Field<String>,
+    #[serde(default)]
+    project: Field<String>,
+    #[serde(default)]
+    link: Field<LinkBody>,
+    #[serde(default)]
+    from: Field<String>,
+    #[serde(default)]
+    watchers: Field<Vec<String>>,
 }
 
 /// The data of `item.created`. Watchers: the creator, then any explicit ones. On a full plate (or behind cards already
 /// waiting for a slot) the card is `queued`: it comes onto the plate by itself (see `next_onto_plate`).
 pub fn validate_item_create(body: &Value, state: &State, actor: &str) -> Result<Value> {
-    let body = object(body, ITEM_FIELDS, "card")?;
-    for required in ["task", "project"] {
-        if !body.contains_key(required) {
-            return Err(PlateError::invalid(format!("{required} is required")));
-        }
+    let c = ItemCreate::try_from(body)?;
+    if c.task.is_none() {
+        return Err(PlateError::invalid("task is required"));
     }
-    let f = item_fields(body, state)?;
-    let project = f.project.expect("checked above");
-    let from_ = f.from_.flatten().unwrap_or_else(|| actor.to_string());
-    let watchers = merge_labels(&[&[actor.to_string()], &f.watchers.unwrap_or_default()]);
-    let data = json!({"task": f.task, "link": f.link.flatten(), "project": project, "from": from_, "watchers": watchers});
+    if c.project.is_none() {
+        return Err(PlateError::invalid("project is required"));
+    }
+    let task = checked_task(c.task)?;
+    let project = checked_project(c.project, state)?;
+    let link = c.link.map(LinkBody::into_link).transpose()?;
+    let from_ = checked_label(c.from, "from")?.unwrap_or_else(|| actor.to_string());
+    let watchers = merge_labels(&[&[actor.to_string()], &checked_watchers(c.watchers)?]);
+    let data = json!({"task": task, "link": link, "project": project, "from": from_, "watchers": watchers});
     Ok(queued_if_full(data, state))
 }
 
@@ -722,10 +793,17 @@ fn queued_if_full(mut data: Value, state: &State) -> Value {
     data
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplyBody {
+    #[serde(default)]
+    text: Option<String>,
+}
+
 /// A reply to the person's response: the same card comes back onto the plate with it.
 pub fn validate_reply(body: &Value, item: &Item, state: &State) -> Result<Value> {
-    let body = object(body, &["text"], "reply")?;
-    let text = required_text(body.get("text"), "text", usize::MAX)?;
+    let r = ReplyBody::try_from(body)?;
+    let text = checked_text(r.text, "text", true, usize::MAX)?.expect("required");
     let n = text.chars().count();
     if n > TASK_MAX {
         return Err(PlateError::invalid(format!("text is {n} characters; a reply holds at most {TASK_MAX}")));
@@ -755,25 +833,31 @@ pub fn validate_reply(body: &Value, item: &Item, state: &State) -> Result<Value>
 }
 
 pub fn validate_item_patch(body: &Value, item: &Item, state: &State) -> Result<ItemFields> {
-    let body = object(body, ITEM_FIELDS, "card update")?;
-    if body.is_empty() {
+    let p = ItemPatch::try_from(body)?;
+    if p.task.absent() && p.project.absent() && p.link.absent() && p.from.absent() && p.watchers.absent() {
         return Err(PlateError::invalid("nothing to update"));
     }
     if !matches!(item.state, CardState::Open | CardState::Deferred | CardState::Queued) {
         return Err(PlateError::conflict(format!("{} is {}; only cards still waiting for the person can change", item.id, item.state.as_str())));
     }
-    item_fields(body, state)
+    Ok(ItemFields {
+        task: patched(p.task, checked_task)?,
+        link: patched(p.link, |v| v.map(LinkBody::into_link).transpose())?,
+        project: patched(p.project, |v| checked_project(v, state))?,
+        from_: patched(p.from, |v| checked_label(v, "from"))?,
+        watchers: patched(p.watchers, checked_watchers)?,
+    })
 }
 
 /// The ids of pasted images in a request body (the store checks that each was uploaded).
-pub fn image_ids(value: Option<&Value>) -> Result<Vec<String>> {
-    let list = match value {
-        None | Some(Value::Null) => return Ok(vec![]),
-        Some(Value::Array(list)) => list,
-        Some(_) => return Err(PlateError::invalid("images must be a list of image ids")),
-    };
-    let ids = list.iter().map(|v| required_text(Some(v), "image id", 64)).collect::<Result<Vec<_>>>()?;
-    let ids = merge_labels(&[&ids]);
+fn checked_images(list: Option<Vec<String>>) -> Result<Vec<String>> {
+    let mut ids: Vec<String> = vec![];
+    for id in list.unwrap_or_default() {
+        let id = checked_text(Some(id), "image id", true, 64)?.expect("required");
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
     if ids.len() > IMAGES_MAX {
         return Err(PlateError::invalid(format!("{} images; at most {IMAGES_MAX}", ids.len())));
     }
@@ -781,9 +865,9 @@ pub fn image_ids(value: Option<&Value>) -> Result<Vec<String>> {
 }
 
 /// Text and images where either may be missing, but not both.
-fn text_and_images(body: &Map<String, Value>, name: &str, max_len: usize) -> Result<(Option<String>, Vec<String>)> {
-    let images = image_ids(body.get("images"))?;
-    let text = text(body.get(name), name, images.is_empty(), max_len)?;
+fn text_and_images(text: Option<String>, images: Option<Vec<String>>, name: &str, max_len: usize) -> Result<(Option<String>, Vec<String>)> {
+    let images = checked_images(images)?;
+    let text = checked_text(text, name, images.is_empty(), max_len)?;
     Ok((text, images))
 }
 
@@ -794,10 +878,19 @@ fn with_images(mut data: Value, images: Vec<String>) -> Value {
     data
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendBack {
+    #[serde(default)]
+    response: Option<String>,
+    #[serde(default)]
+    images: Option<Vec<String>>,
+}
+
 /// The person's answer: a response text, pasted images, or both.
 pub fn validate_send_back(body: &Value, item: &Item) -> Result<Value> {
-    let body = object(body, &["response", "images"], "send back")?;
-    let (response, images) = text_and_images(body, "response", RESPONSE_MAX)?;
+    let s = SendBack::try_from(body)?;
+    let (response, images) = text_and_images(s.response, s.images, "response", RESPONSE_MAX)?;
     if item.state == CardState::Deferred {
         return Err(PlateError::conflict(format!(
             "{} is deferred until {}; it comes back onto the plate then",
@@ -814,9 +907,16 @@ pub fn validate_send_back(body: &Value, item: &Item) -> Result<Value> {
     Ok(with_images(json!({"response": response.unwrap_or_default(), "task": item.task}), images))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelBody {
+    #[serde(default)]
+    reason: Option<String>,
+}
+
 pub fn validate_cancel(body: &Value, item: &Item) -> Result<Value> {
-    let body = object(body, &["reason"], "cancel")?;
-    let reason = text(body.get("reason"), "reason", false, 2000)?;
+    let c = CancelBody::try_from(body)?;
+    let reason = checked_text(c.reason, "reason", false, 2000)?;
     if !matches!(item.state, CardState::Open | CardState::Deferred | CardState::Queued) {
         return Err(PlateError::conflict(format!("{} is already {}", item.id, item.state.as_str())));
     }
@@ -828,10 +928,19 @@ pub fn validate_cancel(body: &Value, item: &Item) -> Result<Value> {
 
 /// The data of `item.deferred`: when the card comes back (`when`: "2h", "until fri 14:00", …, read in `now`'s time
 /// zone, later than now) and an optional note to whoever asked. Only the person defers, and only an open card.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeferBody {
+    #[serde(default)]
+    when: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
 pub fn validate_defer<Tz: chrono::TimeZone>(body: &Value, item: &Item, now: &DateTime<Tz>) -> Result<Value> {
-    let body = object(body, &["when", "note"], "defer")?;
-    let when = required_text(body.get("when"), "when", 200)?;
-    let note = text(body.get("note"), "note", false, RESPONSE_MAX)?;
+    let d = DeferBody::try_from(body)?;
+    let when = checked_text(d.when, "when", true, 200)?.expect("required");
+    let note = checked_text(d.note, "note", false, RESPONSE_MAX)?;
     if item.state != CardState::Open {
         return Err(PlateError::conflict(format!("{} is {}; only an open card can be deferred", item.id, item.state.as_str())));
     }
@@ -868,10 +977,21 @@ fn is_slug(id: &str) -> bool {
 }
 
 /// The new project's id and the data of `project.created`. Default watchers: the creator, then any explicit ones.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectCreate {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    watchers: Option<Vec<String>>,
+}
+
 pub fn validate_project_create(body: &Value, state: &State, actor: &str) -> Result<(String, Value)> {
-    let body = object(body, PROJECT_CREATE_FIELDS, "project")?;
-    let id = match body.get("id") {
-        Some(Value::String(id)) if is_slug(id) => id.clone(),
+    let c = ProjectCreate::try_from(body)?;
+    let id = match c.id {
+        Some(id) if is_slug(&id) => id,
         _ => {
             return Err(PlateError::invalid(
                 "id must be a slug: lowercase letters, digits, '-', '.', '_' (e.g. ci-creds)",
@@ -887,26 +1007,44 @@ pub fn validate_project_create(body: &Value, state: &State, actor: &str) -> Resu
         Some(_) => return Err(PlateError::conflict(format!("project '{id}' already exists"))),
         None => {}
     }
-    let name = line(body.get("name"), "name", true, NAME_MAX)?.expect("required");
-    let watchers = merge_labels(&[&[actor.to_string()], &watchers(body.get("watchers"))?]);
+    let name = checked_line(c.name, "name", true, NAME_MAX)?.expect("required");
+    let watchers = merge_labels(&[&[actor.to_string()], &checked_watchers(c.watchers)?]);
     Ok((id, json!({"name": name, "watchers": watchers})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectPatch {
+    #[serde(default)]
+    name: Field<String>,
+    #[serde(default)]
+    watchers: Field<Vec<String>>,
 }
 
 /// The new name and watchers, each if given.
 pub fn validate_project_patch(body: &Value) -> Result<(Option<String>, Option<Vec<String>>)> {
-    let body = object(body, PROJECT_PATCH_FIELDS, "project update")?;
-    if body.is_empty() {
+    let p = ProjectPatch::try_from(body)?;
+    if p.name.absent() && p.watchers.absent() {
         return Err(PlateError::invalid("nothing to update"));
     }
-    let name = body.get("name").map(|v| line(Some(v), "name", true, NAME_MAX).map(|n| n.expect("required"))).transpose()?;
-    let watchers = body.get("watchers").map(|v| watchers(Some(v))).transpose()?;
+    let name = patched(p.name, |v| checked_line(v, "name", true, NAME_MAX).map(|n| n.expect("required")))?;
+    let watchers = patched(p.watchers, checked_watchers)?;
     Ok((name, watchers))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectMessageBody {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    images: Option<Vec<String>>,
 }
 
 /// The data of `project.message`: one short text, like a card, pasted images, or both.
 pub fn validate_project_message(body: &Value) -> Result<Value> {
-    let body = object(body, &["text", "images"], "message")?;
-    let (text, images) = text_and_images(body, "text", usize::MAX)?;
+    let m = ProjectMessageBody::try_from(body)?;
+    let (text, images) = text_and_images(m.text, m.images, "text", usize::MAX)?;
     let n = text.as_deref().map_or(0, |t| t.chars().count());
     if n > TASK_MAX {
         return Err(PlateError::invalid(format!("text is {n} characters; a message holds at most {TASK_MAX}")));
