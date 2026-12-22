@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
-use plate::model::{self, ErrorKind, PlateError, CHART_POINTS, OPEN_MAX, PERSON};
+use plate::plate::{agents_on, audience, latest_ask};
+use plate::reducer::replay;
+use plate::models::{CardState, ErrorKind, PlateError, CHART_POINTS, OPEN_MAX, PERSON};
 use plate::server::{router, App};
 use plate::store::Store;
 use serde_json::{json, Value};
@@ -119,13 +121,13 @@ fn replay_matches_live_state_and_survives_restart() {
     c.store.send_back_item(&id(&b), &json!({"response": "ok"})).unwrap();
     c.store.patch_project("ci", &json!({"name": "Renamed"}), "agent").unwrap();
     let live = c.store.state();
-    assert_eq!(model::replay(&c.store.read_events()).unwrap(), live);
+    assert_eq!(replay(&c.store.read_events()).unwrap(), live);
     c.reopen();
     let again = c.store.state();
     assert_eq!(again, live);
-    assert_eq!(again.items[&id(&b)].state, model::CardState::SentBack);
+    assert_eq!(again.items[&id(&b)].state, CardState::SentBack);
     assert_eq!(again.items[&id(&b)].closed_by.as_deref(), Some(PERSON));
-    assert_eq!(again.items[&id(&a)].state, model::CardState::Open);
+    assert_eq!(again.items[&id(&a)].state, CardState::Open);
     let conn = rusqlite::Connection::open(&c.path).unwrap();
     let row: String = conn.query_row("SELECT data_json FROM projects WHERE id='ci'", [], |r| r.get(0)).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&row).unwrap()["name"], "Renamed");
@@ -241,7 +243,7 @@ fn reply_brings_the_same_card_back_with_its_thread() {
         ]
     );
     assert_eq!(it["waiting_since"], it["thread"][1]["at"]);
-    assert_eq!(model::latest_ask(&c.store.state().items[&a]), reply);
+    assert_eq!(latest_ask(&c.store.state().items[&a]), reply);
     let act = c.store.plate()["projects"][0]["activity"][CHART_POINTS - 1].clone();
     assert_eq!((&act["opened"], &act["closed"]), (&json!(2), &json!(1)));
     c.reopen();
@@ -551,8 +553,8 @@ fn watcher_defaults() {
     let it = c.try_card("a", "ci", json!({"watchers": ["extra"]}), "asker").unwrap();
     assert_eq!(it["watchers"], json!(["asker", "extra"]));
     // what the person says to a project goes to its watchers only; the page counts its card watchers as on it too
-    assert_eq!(model::audience(&c.store.state(), "ci"), vec!["agent", "helper"]);
-    assert_eq!(model::agents_on(&c.store.state(), "ci"), vec!["agent", "helper", "asker", "extra"]);
+    assert_eq!(audience(&c.store.state(), "ci"), vec!["agent", "helper"]);
+    assert_eq!(agents_on(&c.store.state(), "ci"), vec!["agent", "helper", "asker", "extra"]);
     for bad in [json!({"watchers": ["@person"]}), json!({"from": "@plate"})] {
         assert_eq!(kind(c.try_card("a", "ci", bad, "asker")), ErrorKind::Invalid);
     }

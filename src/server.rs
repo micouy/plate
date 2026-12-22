@@ -15,7 +15,8 @@ use rust_embed::RustEmbed;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::model::{self, PlateError};
+use crate::models::PlateError;
+use crate::requests;
 use crate::store::{db_path, Store, IMAGE_MAX_BYTES};
 
 pub const DEFAULT_PORT: u16 = 4340;
@@ -263,7 +264,7 @@ fn body_json(headers: &HeaderMap, body: &Bytes) -> Result<Value, PlateError> {
 fn actor(headers: &HeaderMap) -> Result<String, PlateError> {
     let raw = headers.get("X-Plate-Actor").map(|v| v.to_str().map_err(|_| PlateError::invalid("X-Plate-Actor must be percent-encoded UTF-8")));
     let label = raw.transpose()?.map(percent_decode).transpose()?;
-    model::agent_label(label.as_deref())
+    requests::agent_label(label.as_deref())
 }
 
 /// What the person does (send back, defer, messages, images) is recorded as `@person`: only the web UI does it.

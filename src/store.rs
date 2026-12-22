@@ -13,7 +13,12 @@ use sha2::{Digest, Sha256};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use crate::model::{self, iso, parse_time, CardState, Event, PlateError, Result, State, DAEMON, PERSON};
+use crate::time::{iso, parse_time};
+use crate::models;
+use crate::models::{CardState, Event, PlateError, Result, State, DAEMON, PERSON};
+use crate::plate;
+use crate::reducer;
+use crate::requests;
 use crate::presence::{self, Span};
 
 const SCHEMA: &str = "
@@ -296,10 +301,10 @@ impl Store {
 
     // -------------------------------------------------------------- cards
 
-    /// Add a card; on a full plate it joins the queue and comes on by itself (see `model::next_onto_plate`).
+    /// Add a card; on a full plate it joins the queue and comes on by itself (see `plate::next_onto_plate`).
     pub fn create_item(&self, body: &Value, actor: &str) -> Result<Value> {
         let id = self.tx(|inner, ts| {
-            let data = model::validate_item_create(body, &inner.state, actor)?;
+            let data = requests::validate_item_create(body, &inner.state, actor)?;
             let id = new_item_id(&inner.state)?;
             append(inner, ts(), actor, "item", &id, "item.created", data)?;
             resurface(inner, ts)?;
@@ -311,8 +316,8 @@ impl Store {
     pub fn patch_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
         self.tx(|inner, ts| {
             let item = item(&inner.state, item_id)?.clone();
-            model::may_change_item(&item, actor)?;
-            let fields = model::validate_item_patch(body, &item, &inner.state)?;
+            requests::may_change_item(&item, actor)?;
+            let fields = requests::validate_item_patch(body, &item, &inner.state)?;
             if let Some(data) = fields.update_data() {
                 append(inner, ts(), actor, "item", item_id, "item.updated", data)?;
             }
@@ -327,7 +332,7 @@ impl Store {
     /// The person's answer (only the web UI sends it).
     pub fn send_back_item(&self, item_id: &str, body: &Value) -> Result<Value> {
         self.tx(|inner, ts| {
-            let data = model::validate_send_back(body, item(&inner.state, item_id)?)?;
+            let data = requests::validate_send_back(body, item(&inner.state, item_id)?)?;
             check_images(&inner.db, &data)?;
             append(inner, ts(), PERSON, "item", item_id, "item.sent_back", data)?;
             resurface(inner, ts)
@@ -339,8 +344,8 @@ impl Store {
     pub fn reply_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
         self.tx(|inner, ts| {
             let it = item(&inner.state, item_id)?;
-            model::may_change_item(it, actor)?;
-            let data = model::validate_reply(body, it, &inner.state)?;
+            requests::may_change_item(it, actor)?;
+            let data = requests::validate_reply(body, it, &inner.state)?;
             append(inner, ts(), actor, "item", item_id, "item.replied", data)?;
             resurface(inner, ts)
         })?;
@@ -353,9 +358,9 @@ impl Store {
             let mut body = body.clone();
             let not_mine = body.as_object_mut().and_then(|b| b.remove("not_mine")) == Some(Value::Bool(true));
             if !not_mine {
-                model::may_cancel_item(it, actor)?;
+                requests::may_cancel_item(it, actor)?;
             }
-            let data = model::validate_cancel(&body, it)?;
+            let data = requests::validate_cancel(&body, it)?;
             append(inner, ts(), actor, "item", item_id, "item.cancelled", data)?;
             resurface(inner, ts)
         })?;
@@ -366,7 +371,7 @@ impl Store {
     pub fn defer_item(&self, item_id: &str, body: &Value) -> Result<Value> {
         let now = (self.clock)().with_timezone(&chrono::Local);
         self.tx(|inner, ts| {
-            let data = model::validate_defer(body, item(&inner.state, item_id)?, &now)?;
+            let data = requests::validate_defer(body, item(&inner.state, item_id)?, &now)?;
             append(inner, ts(), PERSON, "item", item_id, "item.deferred", data)?;
             resurface(inner, ts) // "defer now", or room for a card that was due
         })?;
@@ -377,7 +382,7 @@ impl Store {
     /// beat; a card that leaves the plate makes room for them at once (see `resurface`).
     pub fn resurface_due(&self) {
         let now = iso((self.clock)());
-        if model::next_onto_plate(&self.inner().state, &now).is_empty() {
+        if plate::next_onto_plate(&self.inner().state, &now).is_empty() {
             return;
         }
         let _ = self.tx(|inner, ts| resurface(inner, ts));
@@ -407,13 +412,13 @@ impl Store {
         self.beat();
         let inner = self.inner();
         let now = iso((self.clock)());
-        let mut view = model::plate_view(&inner.state, &now);
+        let mut view = plate::plate_view(&inner.state, &now);
         let spans = read_spans(&inner.db).unwrap_or_default();
         let listening: Vec<String> = self.listeners.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for project in view["projects"].as_array_mut().expect("projects are a list") {
             let id = project["id"].as_str().unwrap_or_default().to_string();
             let mut here: Vec<String> =
-                model::agents_on(&inner.state, &id).into_iter().filter(|l| listening.contains(l)).collect();
+                plate::agents_on(&inner.state, &id).into_iter().filter(|l| listening.contains(l)).collect();
             here.sort();
             let obj = project.as_object_mut().expect("a project is an object");
             obj.insert("listening".into(), json!(here));
@@ -433,7 +438,7 @@ impl Store {
 
     pub fn create_project(&self, body: &Value, actor: &str) -> Result<Value> {
         let id = self.tx(|inner, ts| {
-            let (id, data) = model::validate_project_create(body, &inner.state, actor)?;
+            let (id, data) = requests::validate_project_create(body, &inner.state, actor)?;
             append(inner, ts(), actor, "project", &id, "project.created", data)?;
             Ok(id)
         })?;
@@ -443,8 +448,8 @@ impl Store {
     pub fn patch_project(&self, project_id: &str, body: &Value, actor: &str) -> Result<Value> {
         self.tx(|inner, ts| {
             let project = live_project(&inner.state, project_id)?.clone();
-            model::may_change_project(&project, actor)?;
-            let (name, watchers) = model::validate_project_patch(body)?;
+            requests::may_change_project(&project, actor)?;
+            let (name, watchers) = requests::validate_project_patch(body)?;
             if let Some(name) = name.filter(|n| *n != project.name) {
                 append(inner, ts(), actor, "project", project_id, "project.updated", json!({"name": name}))?;
             }
@@ -460,21 +465,21 @@ impl Store {
     pub fn message_project(&self, project_id: &str, body: &Value) -> Result<Value> {
         let id = self.tx(|inner, ts| {
             live_project(&inner.state, project_id)?;
-            let data = model::validate_project_message(body)?;
+            let data = requests::validate_project_message(body)?;
             check_images(&inner.db, &data)?;
             append(inner, ts(), PERSON, "project", project_id, "project.message", data)?;
             Ok(inner.db.last_insert_rowid())
         })?;
         let state = self.inner().state.clone();
         let message = state.projects[project_id].messages.iter().find(|m| m.id == id).cloned();
-        Ok(json!({"message": message, "audience": model::audience(&state, project_id)}))
+        Ok(json!({"message": message, "audience": plate::audience(&state, project_id)}))
     }
 
     /// Take a project off the plate, keeping everything about it.
     pub fn archive_project(&self, project_id: &str, actor: &str) -> Result<Value> {
         self.tx(|inner, ts| {
-            model::may_change_project(live_project(&inner.state, project_id)?, actor)?;
-            model::validate_project_archive(project_id, &inner.state)?;
+            requests::may_change_project(live_project(&inner.state, project_id)?, actor)?;
+            plate::validate_project_archive(project_id, &inner.state)?;
             append(inner, ts(), actor, "project", project_id, "project.archived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
@@ -483,7 +488,7 @@ impl Store {
     pub fn unarchive_project(&self, project_id: &str, actor: &str) -> Result<Value> {
         self.tx(|inner, ts| {
             let project = any_project(&inner.state, project_id)?;
-            model::may_change_project(project, actor)?;
+            requests::may_change_project(project, actor)?;
             if project.archived_at.is_none() {
                 return Err(PlateError::conflict(format!("project '{project_id}' is not archived")));
             }
@@ -501,8 +506,8 @@ impl Store {
     /// The live projects, or the archived ones.
     pub fn list_projects(&self, archived: bool) -> Vec<Value> {
         let inner = self.inner();
-        let mut list: Vec<&model::Project> =
-            inner.state.projects.values().filter(|p| model::is_live(Some(p)) != archived).collect();
+        let mut list: Vec<&models::Project> =
+            inner.state.projects.values().filter(|p| plate::is_live(Some(p)) != archived).collect();
         list.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         list.into_iter().map(|p| project_json(&inner.state, p).expect("a project")).collect()
     }
@@ -681,25 +686,25 @@ impl Store {
 
 // ------------------------------------------------------------------ helpers
 
-fn item<'a>(state: &'a State, item_id: &str) -> Result<&'a model::Item> {
+fn item<'a>(state: &'a State, item_id: &str) -> Result<&'a models::Item> {
     state.items.get(item_id).ok_or_else(|| PlateError::not_found(format!("no card '{item_id}'")))
 }
 
-fn live_project<'a>(state: &'a State, project_id: &str) -> Result<&'a model::Project> {
+fn live_project<'a>(state: &'a State, project_id: &str) -> Result<&'a models::Project> {
     state
         .projects
         .get(project_id)
-        .filter(|p| model::is_live(Some(p)))
+        .filter(|p| plate::is_live(Some(p)))
         .ok_or_else(|| PlateError::not_found(format!("no project '{project_id}'")))
 }
 
-fn any_project<'a>(state: &'a State, project_id: &str) -> Result<&'a model::Project> {
+fn any_project<'a>(state: &'a State, project_id: &str) -> Result<&'a models::Project> {
     state.projects.get(project_id).ok_or_else(|| PlateError::not_found(format!("no project '{project_id}'")))
 }
 
 /// A project with its open card ids, and every card it ever had (oldest first) with how it ended.
-fn project_json(state: &State, project: &model::Project) -> Result<Value> {
-    let mut cards: Vec<&model::Item> = state.items.values().filter(|i| i.project == project.id).collect();
+fn project_json(state: &State, project: &models::Project) -> Result<Value> {
+    let mut cards: Vec<&models::Item> = state.items.values().filter(|i| i.project == project.id).collect();
     cards.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     let open: Vec<&str> = cards.iter().filter(|i| i.state == CardState::Open).map(|i| i.id.as_str()).collect();
     let all: Vec<Value> = cards
@@ -783,7 +788,7 @@ fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
 /// for a change of watchers, only the labels it added or removed; for a message to a project, its audience.
 fn addressed(ev: &Event, before: &[String], state: &State) -> Vec<String> {
     match ev.kind.as_str() {
-        "project.message" => model::audience(state, &ev.entity_id),
+        "project.message" => plate::audience(state, &ev.entity_id),
         "item.watchers" | "project.watchers" => {
             let after = watchers_of(ev, state);
             let added = after.iter().filter(|w| !before.contains(w));
@@ -797,7 +802,7 @@ fn addressed(ev: &Event, before: &[String], state: &State) -> Vec<String> {
 /// Apply `ev` to `state` and return its envelope (see docs/api.md).
 fn apply_with_envelope(state: &mut State, ev: &Event) -> std::result::Result<Value, String> {
     let before = watchers_of(ev, state);
-    model::apply(state, ev)?;
+    reducer::apply(state, ev)?;
     Ok(json!({
         "id": ev.id, "ts": ev.ts, "type": ev.kind, "entity": ev.entity_type, "entity_id": ev.entity_id,
         "actor": ev.actor, "watchers": addressed(ev, &before, state), "data": ev.data,
@@ -844,10 +849,10 @@ fn append(
 }
 
 /// Inside a transaction: bring the due reminders and queued cards onto the plate, as many as fit
-/// (`model::next_onto_plate`).
+/// (`plate::next_onto_plate`).
 fn resurface(inner: &mut Inner, ts: &dyn Fn() -> String) -> Result<()> {
     let now = ts();
-    for id in model::next_onto_plate(&inner.state, &now) {
+    for id in plate::next_onto_plate(&inner.state, &now) {
         // what it waited as: a deferred card carries the person's time and note, for its agent to read
         let it = &inner.state.items[&id];
         let data = match it.state {
