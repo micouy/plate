@@ -29,7 +29,8 @@ from another address can't call it; a native app, an extension's backend, a scri
 GET   /api/plate                       {projects: [...], open, queued, deferred, last_event_id, now}; cards carry attended_secs
 POST  /api/items                       {task, project, link?, from?, watchers?}; on a full plate the card is queued
 GET   /api/items/:id
-PATCH /api/items/:id                   task, link, project, from, watchers (cards still waiting; yours or watched)
+PATCH /api/items/:id                   task, link, project, from, watchers (yours or watched; content only while
+                                       the card waits for the person, watchers in any state)
 POST  /api/items/:id/send-back         person: {response?, images?}: text, images or both
 POST  /api/items/:id/reply             {text}
 POST  /api/items/:id/cancel            {reason?, not_mine?}
@@ -68,7 +69,8 @@ changes to them.
 - Project default: the creating actor. Card default: the creating actor (not its project's watchers: they
   hear what the person says to the project, see `project.message`). Defaults are fixed at create time.
 - Only whoever added a card or watches it may change its watchers; a project's, only whoever created or
-  watches it.
+  watches it. Watchers change in any card state: a sent-back or cancelled card can still be followed or
+  dropped, because following is not the card's content.
 - Explicit watchers on create (`watchers: [...]`, CLI `--watch LABEL`, repeatable) are added to the
   defaults. PATCH with `watchers` replaces the list (CLI `plate watch ID LABEL` / `plate unwatch ID LABEL`).
 - Changing watchers is its own event (`item.watchers` / `project.watchers`); no event when the list

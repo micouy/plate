@@ -20,7 +20,8 @@ them could read the database anyway); the boundary keeps honest agents on their 
 
 **Whose is what.** A card is changed (edited, cancelled, replied on, its watchers changed) only by whoever
 added it or watches it; a project (renamed, archived, unarchived, its watchers changed) only by whoever
-created it or watches it. Anyone else gets a 403 (CLI: exit 1) naming who can. The exception is withdrawing a
+created it or watches it. Following is not the card's content, so its watchers change in any state: a
+sent-back or cancelled card can still be followed or dropped. Anyone else gets a 403 (CLI: exit 1) naming who can. The exception is withdrawing a
 card: any agent may cancel one it didn't add by saying so (`not_mine`, CLI `--not-mine`), so a card whose
 agent is gone doesn't stay on the plate. Nobody but the person answers a card. Adding a card to any live
 project is open to every agent.

@@ -561,6 +561,27 @@ fn watcher_defaults() {
 }
 
 #[test]
+fn watchers_change_on_a_closed_card() {
+    // given a card that was sent back and a card that was cancelled
+    let c = Case::new();
+    c.project();
+    let (sent_back, cancelled) = (id(&c.card("a")), id(&c.card("b")));
+    c.store.send_back_item(&sent_back, &json!({"response": "done"})).unwrap();
+    c.store.cancel_item(&cancelled, &json!({}), "helper").unwrap();
+
+    // when its watchers change, then it works for either closed state, because following is not the card's content
+    for closed in [&sent_back, &cancelled] {
+        let after = c.store.patch_item(closed, &json!({"watchers": ["helper", "peer"]}), "helper").unwrap()["item"].clone();
+        assert_eq!(after["watchers"], json!(["helper", "peer"]));
+    }
+
+    // when instead its content changes, then it is refused, because the card no longer waits for the person
+    for closed in [&sent_back, &cancelled] {
+        assert_eq!(kind(c.store.patch_item(closed, &json!({"task": "x"}), "helper")), ErrorKind::Conflict);
+    }
+}
+
+#[test]
 fn watcher_patch_replaces_with_its_own_event() {
     let c = Case::new();
     c.project();

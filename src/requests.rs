@@ -179,10 +179,13 @@ pub fn validate_reply(body: &Value, item: &Item, state: &State) -> Result<Value>
 
 pub fn validate_item_patch(body: &Value, item: &Item, state: &State) -> Result<ItemFields> {
     let p: ItemPatch = request(body, "card update")?;
-    if p.task.absent() && p.project.absent() && p.link.absent() && p.from.absent() && p.watchers.absent() {
+    // Watchers are not the card's content, so they change in any state: a closed card (sent back or
+    // cancelled) can still be followed or dropped. Only the rest waits for the person.
+    let only_watchers = p.task.absent() && p.project.absent() && p.link.absent() && p.from.absent();
+    if only_watchers && p.watchers.absent() {
         return Err(PlateError::invalid("nothing to update"));
     }
-    if !matches!(item.state, CardState::Open | CardState::Deferred | CardState::Queued) {
+    if !only_watchers && !matches!(item.state, CardState::Open | CardState::Deferred | CardState::Queued) {
         return Err(PlateError::conflict(format!("{} is {}; only cards still waiting for the person can change", item.id, item.state.as_str())));
     }
     Ok(ItemFields {

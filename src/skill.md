@@ -58,9 +58,10 @@ You watch the cards you add and the projects you create. Watching a project mean
 person says to it (`project.message`); watching a card means hearing what happens to it. Only
 whoever added a card or watches it can edit, cancel or reply on it (if a card's agent is gone and
 the person asks you to clear it, `plate cancel ID --not-mine`), and only whoever created or
-watches a project can rename, archive or unarchive it, or change who watches it. To let another
-label hear: `--watch LABEL` (repeatable) when you add, or `plate watch ID LABEL` later; `plate
-unwatch ID LABEL` stops it.
+watches a project can rename, archive or unarchive it, or change who watches it. Following is not
+the card's content, so watchers change in any state: a sent-back or cancelled card can still be
+followed or dropped. To let another label hear: `--watch LABEL` (repeatable) when you add, or
+`plate watch ID LABEL` later; `plate unwatch ID LABEL` stops it.
 
 Don't poll. Start `plate events --follow --mine --as LABEL` once and keep it running in the
 background with your harness's way of watching a long-running command (in Claude Code, the Monitor
