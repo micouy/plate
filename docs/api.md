@@ -19,8 +19,8 @@ project that isn't yours is a 403, an unknown id is a 404, and acting on a close
 ## Your own UI
 
 To answer from your own UI, call the *person* endpoints and follow `GET /api/stream?page` (no `as`):
-it sends every change, and while it is open you count as present. The daemon accepts requests only
-from loopback, and refuses any with a browser `Origin` other than its own page, so a page served
+it sends every change, and while it is open you count as present. The daemon refuses any request
+whose `Host`/`Origin` is neither loopback nor a name in `$PLATE_ALLOWED_HOSTS`, so a page served
 from another address can't call it; a native app, an extension's backend, a script or a bot can.
 
 ## Endpoints

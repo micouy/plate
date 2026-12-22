@@ -33,9 +33,10 @@ control characters. The team's tracker (Linear, Jira, GitHub issues) stays the d
 
 ## Parts
 
-- **Daemon**: a loopback HTTP API on `127.0.0.1:4340` (`$PLATE_PORT`) with an SQLite database at
+- **Daemon**: an HTTP API on `127.0.0.1:4340` (`$PLATE_PORT`) with an SQLite database at
   `~/.plate/plate.db` (`$PLATE_DB`); a set but empty or invalid variable is refused, never replaced by the
-  default. It refuses non-loopback Host/Origin, and no other site may frame the page (`X-Frame-Options: DENY`,
+  default. It binds `$PLATE_BIND` (loopback by default, e.g. `0.0.0.0` for a tailnet) and refuses any
+  Host/Origin other than loopback or a name in `$PLATE_ALLOWED_HOSTS`; no other site may frame the page (`X-Frame-Options: DENY`,
   CSP `frame-ancestors 'none'`). Daemon, CLI and UI are one Rust binary. `plate start` runs it in the
   background (logging to `daemon.log` next to the database) unless it runs already; `plate stop` ends it
   (SIGTERM, like Ctrl-C, shuts it down cleanly, giving open connections two seconds). One daemon per database:
