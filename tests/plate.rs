@@ -553,8 +553,6 @@ fn watcher_defaults() {
     // what the person says to a project goes to its watchers only; the page counts its card watchers as on it too
     assert_eq!(model::audience(&c.store.state(), "ci"), vec!["agent", "helper"]);
     assert_eq!(model::agents_on(&c.store.state(), "ci"), vec!["agent", "helper", "asker", "extra"]);
-    // the page gets them as the project's agents, sorted, to show who is on it
-    assert_eq!(c.store.plate()["projects"][0]["agents"], json!(["agent", "asker", "extra", "helper"]));
     for bad in [json!({"watchers": ["@person"]}), json!({"from": "@plate"})] {
         assert_eq!(kind(c.try_card("a", "ci", bad, "asker")), ErrorKind::Invalid);
     }

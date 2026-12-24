@@ -26,8 +26,7 @@ from another address can't call it; a native app, an extension's backend, a scri
 ## Endpoints
 
 ```
-GET   /api/plate                       {projects: [...], open, queued, deferred, last_event_id, now}; cards carry attended_secs,
-                                       projects carry agents (watchers on them or their cards) and listening
+GET   /api/plate                       {projects: [...], open, queued, deferred, last_event_id, now}; cards carry attended_secs
 POST  /api/items                       {task, project, link?, from?, watchers?}; on a full plate the card is queued
 GET   /api/items/:id
 PATCH /api/items/:id                   task, link, project, from, watchers (cards still waiting; yours or watched)
