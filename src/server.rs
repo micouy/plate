@@ -576,8 +576,6 @@ fn stream(app: &App, headers: &HeaderMap, q: &BTreeMap<String, String>) -> Resul
             say_presence = false;
             if tokio::time::Instant::now() >= next_ping {
                 chunk.push_str(": ping\n\n");
-                // a named event too: the page's script cannot see a comment, so it watches this for a dead stream
-                chunk.push_str("event: ping\ndata: {}\n\n");
                 next_ping = tokio::time::Instant::now() + ping_every;
             }
             if !chunk.is_empty() {

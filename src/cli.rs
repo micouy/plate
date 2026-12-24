@@ -487,21 +487,13 @@ fn stream(since: Option<i64>, listener: Option<&str>, mut f: impl FnMut(&Value))
             Ok(resp) => {
                 connected_once = true;
                 gone = None;
-                let mut event = String::new();
                 for line in BufReader::new(resp.into_reader()).lines() {
                     let Ok(line) = line else { break };
-                    if let Some(name) = line.strip_prefix("event:") {
-                        event = name.trim().to_string();
-                    } else if let Some(data) = line.strip_prefix("data:") {
-                        // the daemon's heartbeat is not an event: skip it
-                        if event != "ping" {
-                            if let Ok(env) = serde_json::from_str::<Value>(data.trim()) {
-                                last = env["id"].as_i64().or(last);
-                                f(&env);
-                            }
+                    if let Some(data) = line.strip_prefix("data:") {
+                        if let Ok(env) = serde_json::from_str::<Value>(data.trim()) {
+                            last = env["id"].as_i64().or(last);
+                            f(&env);
                         }
-                    } else if line.is_empty() {
-                        event.clear();
                     }
                 }
             }
