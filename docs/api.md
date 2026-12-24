@@ -115,7 +115,9 @@ data: {...envelope...}
 
 ```
 
-A comment line `: ping` every 15 s keeps the connection alive. `since` omitted = only new events.
+A comment line `: ping` every 15 s keeps the connection alive, followed by a named `event: ping` with `data:
+{}` — a heartbeat for clients that can only see events (the page); `plate events --follow` ignores it. `since`
+omitted = only new events.
 
 `as=LABEL` makes it the stream of that label. While it is open, the label counts as listening (the plate
 view lists who is listening per project; a closed connection is noticed at the next ping). The daemon

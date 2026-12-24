@@ -366,41 +366,35 @@ function connection(live) {
 
 /** @type {EventSource | undefined} */
 let source
-/** The id of the last event the stream delivered: the plate's `last_event_id` passes it when a stream died. */
-let lastHeard = 0
+let lastBeat = Date.now()
 
 function connect() {
   source?.close()
-  lastHeard = state.plate?.last_event_id ?? 0
+  lastBeat = Date.now()
   const src = new EventSource('/api/stream?page') // `page`: the daemon counts the person as present
   source = src
-  src.onopen = () => { connection(true); refresh() }
+  src.onopen = () => { lastBeat = Date.now(); connection(true); refresh() }
   src.onerror = () => connection(false) // EventSource reconnects on its own
+  src.addEventListener('ping', () => { lastBeat = Date.now() }) // the daemon's beat, every 15s
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let pending
   const soon = () => {
     clearTimeout(pending)
     pending = setTimeout(refresh, 100) // one fetch per burst of events
   }
-  src.addEventListener('plate', (e) => {
-    const env = JSON.parse(/** @type {MessageEvent} */ (e).data)
-    lastHeard = Math.max(lastHeard, env.id)
-    soon()
-  })
+  src.addEventListener('plate', soon)
   src.addEventListener('presence', soon) // an agent started or stopped listening
 }
 
-// After a laptop sleeps, a stream can die without an error; it just goes quiet. The plate's `last_event_id` moves on,
-// and the fetch below (every minute, and when the page comes back into view) shows it is past what the stream
-// delivered, so take a fresh stream.
-const checkStream = async () => {
-  await refresh()
-  if (state.plate && state.plate.last_event_id > lastHeard) connect()
+// A stream can die quietly after a laptop sleep: the browser keeps a dead connection and readyState stays OPEN.
+// The daemon pings every 15 s; two missed beats on a visible page mean it is gone, so take a fresh stream.
+const checkBeat = () => {
+  if (document.visibilityState === 'visible' && Date.now() - lastBeat > 40000) connect()
 }
+setInterval(checkBeat, 10000)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void checkStream()
+  if (document.visibilityState === 'visible') checkBeat()
 })
-window.addEventListener('online', () => void checkStream())
 
 // ------------------------------------------------------------------ hot reload
 
@@ -440,7 +434,7 @@ function restoreView(view) {
 // ------------------------------------------------------------------ start
 
 if (reload.restore) restoreState(reload.restore)
-setInterval(checkStream, 60000) // the waits grow without events: the labels and the lock follow each minute
+setInterval(refresh, 60000) // the waits grow without events: the labels and the lock follow each minute
 // The masthead is fixed; the page starts below it, however tall it is.
 new ResizeObserver(([e]) => document.documentElement.style.setProperty('--masthead-h', `${/** @type {HTMLElement} */ (e.target).offsetHeight}px`))
   .observe($('.masthead'))

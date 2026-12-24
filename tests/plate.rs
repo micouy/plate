@@ -967,6 +967,7 @@ enum Block {
     Event(Value),
     Comment(String),
     Presence,
+    Ping,
 }
 
 impl Sse {
@@ -1008,6 +1009,10 @@ impl Sse {
         let field = |name: &str| lines.iter().find_map(|l| l.strip_prefix(&format!("{name}: "))).unwrap().to_string();
         if field("event") == "presence" {
             return Block::Presence;
+        }
+        if field("event") == "ping" {
+            assert_eq!(field("data"), "{}");
+            return Block::Ping;
         }
         assert_eq!(field("event"), "plate");
         let env: Value = serde_json::from_str(&field("data")).unwrap();
@@ -1116,7 +1121,9 @@ fn stream_ping() {
     let s = stream_server();
     let mut c = Sse::open(s.port, "/api/stream", &[]);
     c.wait_for_ping();
+    assert!(matches!(c.next_block(), Block::Ping)); // the named heartbeat the page watches
     c.wait_for_ping();
+    assert!(matches!(c.next_block(), Block::Ping));
 }
 
 #[test]
