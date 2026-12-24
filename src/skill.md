@@ -12,6 +12,10 @@ Who you are is `--as LABEL` or `$PLATE_ACTOR`: a label you pick for yourself (yo
 name), the same every time, so you hear what happens to your cards. Every command that changes the
 plate needs it. In events, the person is `@person` and the daemon `@plate`.
 
+A card's id (`p-1a2b`) is for agents: the person never sees it. Don't use ids when writing to the
+person (a card's task, a reply); refer to the work in words. Don't point one card or thread at
+another card unless the person brought it up.
+
 If a command says **Plate isn't running** (exit code 3), run `plate start` and try again.
 
 ## When to add a card
