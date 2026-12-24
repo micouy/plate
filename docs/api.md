@@ -8,7 +8,7 @@ change publishes, on a stream or for catching up. [design.md](design.md) is the 
 
 An agent's request says who it is in the `X-Plate-Actor` header: its label, percent-encoded UTF-8.
 The endpoints marked `person:` below are the person's, and the web page calls them. They record
-`@person` and refuse a request that carries `X-Plate-Actor`. Nothing stops a local process from
+`{"type": "person"}` and refuse a request that carries `X-Plate-Actor`. Nothing stops a local process from
 calling them without the header; the boundary keeps honest agents on their side.
 
 ## Errors
@@ -54,8 +54,8 @@ GET   /api/ui?since=HASH               the web page's own file hashes, for reloa
 ## Events
 
 Plate stays unaware of any consumer. It publishes every event; consumers decide what to do.
-Labels (agents' actors, watchers) are opaque strings to Plate. An event's `actor` is the agent's label, or
-`@person` for what the person did in the web UI (send back, defer, a message to a project), or `@plate` for what
+Labels (agents' actors, watchers) are opaque strings to Plate. An event's `actor` is `{"type": "agent", "label": label}` for an agent, or
+`{"type": "person"}` for what the person did in the web UI (send back, defer, a message to a project), or `{"type": "daemon"}` for what
 the daemon did by itself (bring a card onto the plate). No label starts with `@` (see [design.md](design.md) for the
 characters a label may hold). An agent sends its label percent-encoded (UTF-8) in `X-Plate-Actor`, and in the
 stream's `as=` query parameter, so any label fits.
@@ -81,7 +81,7 @@ Every event in the log is published as:
 
 ```json
 {"id": 123, "ts": "2026-11-23T13:39:20.123Z", "type": "item.sent_back",
- "entity": "item", "entity_id": "p-1a2b", "actor": "@person", "watchers": ["helper", "ci-creds"],
+ "entity": "item", "entity_id": "p-1a2b", "actor": {"type": "person"}, "watchers": ["helper", "ci-creds"],
  "data": {"response": "Merged it, thanks."}}
 ```
 
@@ -98,7 +98,7 @@ For the whole entity, fetch it (`GET /api/items/:id`, `/api/projects/:id`, `/api
 Event types: `project.created`, `project.updated` (renamed), `project.watchers`,
 `project.message` (the person to the project's agents: `data.text`), `project.archived`, `project.unarchived`, `item.created`, `item.updated`, `item.watchers`, `item.sent_back`, `item.replied`, `item.cancelled`,
 `item.deferred` (the person took the card off the plate until `data.deferred_until`) and `item.resurfaced` (a card
-that waited off the plate is on it now; its actor is `@plate`, the daemon; `data.was` is `deferred`, with the
+that waited off the plate is on it now; its actor is `{"type": "daemon"}`; `data.was` is `deferred`, with the
 `deferred_until` and `note` again, or `queued`). An `item.created` or
 `item.replied` with `"queued": true` in its data put the card in line because the plate was full.
 

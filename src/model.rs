@@ -16,10 +16,59 @@ pub const RESPONSE_MAX: usize = 2000;
 pub const CHART_POINTS: usize = 24;
 pub const IMAGES_MAX: usize = 8; // images on one response or message
 
-/// The actor of what the person does (through the web UI). Agents act under labels, which can't start with `@`.
-pub const PERSON: &str = "@person";
-/// The actor of what the daemon does by itself: bringing a card onto the plate.
-pub const DAEMON: &str = "@plate";
+/// Who did something: the person (through the web UI), an agent (under its label, which can't start with `@`),
+/// or the daemon itself (bringing a card onto the plate).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Actor {
+    Person,
+    Daemon,
+    Agent { label: String },
+}
+
+impl Actor {
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Actor::Agent { label } => Some(label),
+            _ => None,
+        }
+    }
+    /// Whether this is the agent under `label` (watchers are labels).
+    pub fn is(&self, label: &str) -> bool {
+        self.label() == Some(label)
+    }
+    /// The label of an agent, else its kind, for defaulting a card's `from` or name in a message.
+    pub fn as_label(&self) -> String {
+        match self {
+            Actor::Agent { label } => label.clone(),
+            Actor::Person => "person".into(),
+            Actor::Daemon => "daemon".into(),
+        }
+    }
+}
+
+impl From<&str> for Actor {
+    fn from(label: &str) -> Self {
+        Actor::Agent { label: label.to_string() }
+    }
+}
+
+impl From<String> for Actor {
+    fn from(label: String) -> Self {
+        Actor::Agent { label }
+    }
+}
+
+impl fmt::Display for Actor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Actor::Person => write!(f, "the person"),
+            Actor::Daemon => write!(f, "the daemon"),
+            Actor::Agent { label } => write!(f, "{label}"),
+        }
+    }
+}
+
 pub const LABEL_MAX: usize = 80;
 
 // ------------------------------------------------------------------ errors
@@ -156,7 +205,7 @@ pub struct Message {
     /// Ids of pasted images (see `Store::add_image`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
-    pub by: String,
+    pub by: Actor,
     pub at: String,
 }
 
@@ -168,7 +217,7 @@ pub struct ProjectMessage {
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
-    pub by: String,
+    pub by: Actor,
     pub at: String,
 }
 
@@ -179,7 +228,7 @@ pub struct Project {
     pub watchers: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
-    pub created_by: String,
+    pub created_by: Actor,
     /// Set while archived: an archived project keeps everything (its cards, their threads, its messages) but is off
     /// the plate and takes no new cards or messages until it is unarchived. Its id stays taken.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -199,12 +248,12 @@ pub struct Item {
     pub state: CardState,
     pub created_at: String,
     pub updated_at: String,
-    pub created_by: String,
+    pub created_by: Actor,
     /// When it last came onto the plate: created, or back with a reply (while queued: when it joined the queue).
     pub waiting_since: String,
     pub thread: Vec<Message>,
     pub closed_at: Option<String>,
-    pub closed_by: Option<String>,
+    pub closed_by: Option<Actor>,
     pub response: Option<String>,
     pub cancel_reason: Option<String>,
     /// While deferred: when it comes back.
@@ -229,7 +278,7 @@ pub struct State {
 pub struct Event {
     pub id: i64,
     pub ts: String,
-    pub actor: String,
+    pub actor: Actor,
     pub entity_type: String,
     pub entity_id: String,
     #[serde(rename = "type")]
@@ -575,8 +624,8 @@ pub fn agent_label(value: Option<&str>) -> Result<String> {
 }
 
 /// Whether `actor` may change (edit, cancel, reply on, watch) a card: whoever asked (created it) or watches it.
-pub fn may_change_item(item: &Item, actor: &str) -> Result<()> {
-    if item.created_by == actor || item.watchers.iter().any(|w| w == actor) {
+pub fn may_change_item(item: &Item, actor: &Actor) -> Result<()> {
+    if item.created_by == *actor || item.watchers.iter().any(|w| actor.is(w)) {
         return Ok(());
     }
     Err(PlateError::forbidden(format!(
@@ -587,8 +636,8 @@ pub fn may_change_item(item: &Item, actor: &str) -> Result<()> {
 
 /// Whether `actor` may cancel a card without saying it isn't theirs: as `may_change_item`. Anyone else may cancel it
 /// with `not_mine` (a card whose agent is gone must not get stuck on the plate); they can never answer it.
-pub fn may_cancel_item(item: &Item, actor: &str) -> Result<()> {
-    if item.created_by == actor || item.watchers.iter().any(|w| w == actor) {
+pub fn may_cancel_item(item: &Item, actor: &Actor) -> Result<()> {
+    if item.created_by == *actor || item.watchers.iter().any(|w| actor.is(w)) {
         return Ok(());
     }
     Err(PlateError::forbidden(format!(
@@ -599,8 +648,8 @@ pub fn may_cancel_item(item: &Item, actor: &str) -> Result<()> {
 }
 
 /// Whether `actor` may change (rename, archive, unarchive, watch) a project: whoever created it or watches it.
-pub fn may_change_project(project: &Project, actor: &str) -> Result<()> {
-    if project.created_by == actor || project.watchers.iter().any(|w| w == actor) {
+pub fn may_change_project(project: &Project, actor: &Actor) -> Result<()> {
+    if project.created_by == *actor || project.watchers.iter().any(|w| actor.is(w)) {
         return Ok(());
     }
     Err(PlateError::forbidden(format!(
@@ -696,7 +745,7 @@ fn item_fields(body: &Map<String, Value>, state: &State) -> Result<ItemFields> {
 
 /// The data of `item.created`. Watchers: the creator, then any explicit ones. On a full plate (or behind cards already
 /// waiting for a slot) the card is `queued`: it comes onto the plate by itself (see `next_onto_plate`).
-pub fn validate_item_create(body: &Value, state: &State, actor: &str) -> Result<Value> {
+pub fn validate_item_create(body: &Value, state: &State, actor: &Actor) -> Result<Value> {
     let body = object(body, ITEM_FIELDS, "card")?;
     for required in ["task", "project"] {
         if !body.contains_key(required) {
@@ -705,8 +754,8 @@ pub fn validate_item_create(body: &Value, state: &State, actor: &str) -> Result<
     }
     let f = item_fields(body, state)?;
     let project = f.project.expect("checked above");
-    let from_ = f.from_.flatten().unwrap_or_else(|| actor.to_string());
-    let watchers = merge_labels(&[&[actor.to_string()], &f.watchers.unwrap_or_default()]);
+    let from_ = f.from_.flatten().unwrap_or_else(|| actor.as_label());
+    let watchers = merge_labels(&[&[actor.as_label()], &f.watchers.unwrap_or_default()]);
     let data = json!({"task": f.task, "link": f.link.flatten(), "project": project, "from": from_, "watchers": watchers});
     Ok(queued_if_full(data, state))
 }
@@ -868,7 +917,7 @@ fn is_slug(id: &str) -> bool {
 }
 
 /// The new project's id and the data of `project.created`. Default watchers: the creator, then any explicit ones.
-pub fn validate_project_create(body: &Value, state: &State, actor: &str) -> Result<(String, Value)> {
+pub fn validate_project_create(body: &Value, state: &State, actor: &Actor) -> Result<(String, Value)> {
     let body = object(body, PROJECT_CREATE_FIELDS, "project")?;
     let id = match body.get("id") {
         Some(Value::String(id)) if is_slug(id) => id.clone(),
@@ -888,7 +937,7 @@ pub fn validate_project_create(body: &Value, state: &State, actor: &str) -> Resu
         None => {}
     }
     let name = line(body.get("name"), "name", true, NAME_MAX)?.expect("required");
-    let watchers = merge_labels(&[&[actor.to_string()], &watchers(body.get("watchers"))?]);
+    let watchers = merge_labels(&[&[actor.as_label()], &watchers(body.get("watchers"))?]);
     Ok((id, json!({"name": name, "watchers": watchers})))
 }
 

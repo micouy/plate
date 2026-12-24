@@ -10,7 +10,7 @@ task. The person answers a card in the web UI, in one way only: **send back**, w
 
 Who you are is `--as LABEL` or `$PLATE_ACTOR`: a label you pick for yourself (your project or session
 name), the same every time, so you hear what happens to your cards. Every command that changes the
-plate needs it. In events, the person is `@person` and the daemon `@plate`.
+plate needs it. In the log, the person's actor is `{"type": "person"}`, the daemon's is `{"type": "daemon"}`, and an agent's is `{"type": "agent", "label": label}`.
 
 If a command says **Plate isn't running** (exit code 3), run `plate start` and try again.
 

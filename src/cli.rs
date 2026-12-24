@@ -526,6 +526,15 @@ macro_rules! say {
     ($($arg:tt)*) => { println!("{}", clean(&format!($($arg)*))) };
 }
 
+/// An actor's label: the label of `{"type": "agent"}`, else its type (`person`, `daemon`).
+fn actor_text(v: &Value) -> String {
+    match v.get("type").and_then(Value::as_str) {
+        Some("agent") => v["label"].as_str().unwrap_or("").to_string(),
+        Some(kind) => kind.to_string(),
+        None => v.as_str().unwrap_or("").to_string(),
+    }
+}
+
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -787,7 +796,7 @@ fn print_event(e: &Value) {
         "{:>5}  {:<16} {:<12} {:<20} {:<14} ",
         e["id"],
         when(s(e, "ts")),
-        s(e, "actor"),
+        actor_text(&e["actor"]),
         s(e, "type"),
         s(e, "entity_id")
     );
@@ -913,7 +922,8 @@ fn run(cmd: Option<Command>, top: Out) -> Result<(), ApiError> {
             let print = |e: &Value| {
                 if let Some(me) = &me {
                     let watched = e["watchers"].as_array().is_some_and(|w| w.iter().any(|l| l == me.as_str()));
-                    if !watched || e["actor"] == me.as_str() {
+                    let actor = &e["actor"];
+                    if !watched || (actor["type"].as_str() == Some("agent") && actor["label"].as_str() == Some(me.as_str())) {
                         return;
                     }
                 }
@@ -1149,7 +1159,7 @@ mod tests {
 
     #[test]
     fn the_person_label_is_reserved() {
-        assert_eq!(model::PERSON, "@person");
+        assert_eq!(serde_json::to_value(model::Actor::Person).unwrap(), json!({"type": "person"}));
         assert!(model::agent_label(Some("@person")).is_err());
         assert!(model::agent_label(Some("")).is_err());
         assert_eq!(model::agent_label(Some(" ci ")).ok().unwrap(), "ci");
