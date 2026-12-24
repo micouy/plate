@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use crate::model::{self, iso, parse_time, CardState, Event, PlateError, Result, State, DAEMON, PERSON};
+use crate::model::{self, iso, parse_time, Actor, CardState, Event, PlateError, Result, State};
 use crate::attention_span::{self, Span};
 
 const SCHEMA: &str = "
@@ -301,10 +301,11 @@ impl Store {
 
     /// Add a card; on a full plate it joins the queue and comes on by itself (see `model::next_onto_plate`).
     pub fn create_item(&self, body: &Value, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         let id = self.tx(|inner, ts| {
-            let data = model::validate_item_create(body, &inner.state, actor)?;
+            let data = model::validate_item_create(body, &inner.state, &actor)?;
             let id = new_item_id(&inner.state)?;
-            append(inner, ts(), actor, &model::Entity::item(&id), "item.created", data)?;
+            append(inner, ts(), &actor, &model::Entity::item(&id), "item.created", data)?;
             resurface(inner, ts)?;
             Ok(id)
         })?;
@@ -312,15 +313,16 @@ impl Store {
     }
 
     pub fn patch_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         self.tx(|inner, ts| {
             let item = item(&inner.state, item_id)?.clone();
-            model::may_change_item(&item, actor)?;
+            model::may_change_item(&item, &actor)?;
             let fields = model::validate_item_patch(body, &item, &inner.state)?;
             if let Some(data) = fields.update_data() {
-                append(inner, ts(), actor, &model::Entity::item(item_id), "item.updated", data)?;
+                append(inner, ts(), &actor, &model::Entity::item(item_id), "item.updated", data)?;
             }
             if let Some(watchers) = fields.watchers.filter(|w| *w != item.watchers) {
-                append(inner, ts(), actor, &model::Entity::item(item_id), "item.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), &actor, &model::Entity::item(item_id), "item.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -332,7 +334,7 @@ impl Store {
         self.tx(|inner, ts| {
             let data = model::validate_send_back(body, item(&inner.state, item_id)?)?;
             check_images(&inner.db, &data)?;
-            append(inner, ts(), PERSON, &model::Entity::item(item_id), "item.sent_back", data)?;
+            append(inner, ts(), &Actor::Person, &model::Entity::item(item_id), "item.sent_back", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -340,26 +342,28 @@ impl Store {
 
     /// A reply (by whoever asked or watches the card) brings it back onto the plate, or into the queue.
     pub fn reply_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         self.tx(|inner, ts| {
             let it = item(&inner.state, item_id)?;
-            model::may_change_item(it, actor)?;
+            model::may_change_item(it, &actor)?;
             let data = model::validate_reply(body, it, &inner.state)?;
-            append(inner, ts(), actor, &model::Entity::item(item_id), "item.replied", data)?;
+            append(inner, ts(), &actor, &model::Entity::item(item_id), "item.replied", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
     }
 
     pub fn cancel_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         self.tx(|inner, ts| {
             let it = item(&inner.state, item_id)?;
             let mut body = body.clone();
             let not_mine = body.as_object_mut().and_then(|b| b.remove("not_mine")) == Some(Value::Bool(true));
             if !not_mine {
-                model::may_cancel_item(it, actor)?;
+                model::may_cancel_item(it, &actor)?;
             }
             let data = model::validate_cancel(&body, it)?;
-            append(inner, ts(), actor, &model::Entity::item(item_id), "item.cancelled", data)?;
+            append(inner, ts(), &actor, &model::Entity::item(item_id), "item.cancelled", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -370,7 +374,7 @@ impl Store {
         let now = (self.clock)().with_timezone(&chrono::Local);
         self.tx(|inner, ts| {
             let data = model::validate_defer(body, item(&inner.state, item_id)?, &now)?;
-            append(inner, ts(), PERSON, &model::Entity::item(item_id), "item.deferred", data)?;
+            append(inner, ts(), &Actor::Person, &model::Entity::item(item_id), "item.deferred", data)?;
             resurface(inner, ts) // "defer now", or room for a card that was due
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -435,24 +439,26 @@ impl Store {
     // -------------------------------------------------------------- projects
 
     pub fn create_project(&self, body: &Value, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         let id = self.tx(|inner, ts| {
-            let (id, data) = model::validate_project_create(body, &inner.state, actor)?;
-            append(inner, ts(), actor, &model::Entity::project(&id), "project.created", data)?;
+            let (id, data) = model::validate_project_create(body, &inner.state, &actor)?;
+            append(inner, ts(), &actor, &model::Entity::project(&id), "project.created", data)?;
             Ok(id)
         })?;
         Ok(json!({"project": self.get_project(&id)?}))
     }
 
     pub fn patch_project(&self, project_id: &str, body: &Value, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         self.tx(|inner, ts| {
             let project = live_project(&inner.state, project_id)?.clone();
-            model::may_change_project(&project, actor)?;
+            model::may_change_project(&project, &actor)?;
             let (name, watchers) = model::validate_project_patch(body)?;
             if let Some(name) = name.filter(|n| *n != project.name) {
-                append(inner, ts(), actor, &model::Entity::project(project_id), "project.updated", json!({"name": name}))?;
+                append(inner, ts(), &actor, &model::Entity::project(project_id), "project.updated", json!({"name": name}))?;
             }
             if let Some(watchers) = watchers.filter(|w| *w != project.watchers) {
-                append(inner, ts(), actor, &model::Entity::project(project_id), "project.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), &actor, &model::Entity::project(project_id), "project.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -465,7 +471,7 @@ impl Store {
             live_project(&inner.state, project_id)?;
             let data = model::validate_project_message(body)?;
             check_images(&inner.db, &data)?;
-            append(inner, ts(), PERSON, &model::Entity::project(project_id), "project.message", data)?;
+            append(inner, ts(), &Actor::Person, &model::Entity::project(project_id), "project.message", data)?;
             Ok(inner.db.last_insert_rowid())
         })?;
         let state = self.inner().state.clone();
@@ -475,22 +481,24 @@ impl Store {
 
     /// Take a project off the plate, keeping everything about it.
     pub fn archive_project(&self, project_id: &str, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         self.tx(|inner, ts| {
-            model::may_change_project(live_project(&inner.state, project_id)?, actor)?;
+            model::may_change_project(live_project(&inner.state, project_id)?, &actor)?;
             model::validate_project_archive(project_id, &inner.state)?;
-            append(inner, ts(), actor, &model::Entity::project(project_id), "project.archived", json!({}))
+            append(inner, ts(), &actor, &model::Entity::project(project_id), "project.archived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }
 
     pub fn unarchive_project(&self, project_id: &str, actor: &str) -> Result<Value> {
+        let actor: Actor = actor.into();
         self.tx(|inner, ts| {
             let project = any_project(&inner.state, project_id)?;
-            model::may_change_project(project, actor)?;
+            model::may_change_project(project, &actor)?;
             if project.archived_at.is_none() {
                 return Err(PlateError::conflict(format!("project '{project_id}' is not archived")));
             }
-            append(inner, ts(), actor, &model::Entity::project(project_id), "project.unarchived", json!({}))
+            append(inner, ts(), &actor, &model::Entity::project(project_id), "project.unarchived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }
@@ -514,7 +522,7 @@ impl Store {
 
     /// Keep an image the person pasted; the same bytes always get the same id. Only raster formats: the page shows them.
     pub fn add_image(&self, bytes: &[u8]) -> Result<Value> {
-        let actor = PERSON;
+        let actor = Actor::Person;
         let mime = image_mime(bytes).ok_or_else(|| PlateError::invalid("not a PNG, JPEG, GIF or WebP image"))?;
         if bytes.len() > IMAGE_MAX_BYTES {
             return Err(PlateError::invalid(format!("the image is over {} MB", IMAGE_MAX_BYTES / 1024 / 1024)));
@@ -526,7 +534,7 @@ impl Store {
             .db
             .execute(
                 "INSERT OR IGNORE INTO images (id, mime, bytes, ts, actor) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, mime, bytes, at, actor],
+                params![id, mime, bytes, at, serde_json::to_string(&actor).unwrap()],
             )
             .map_err(db_err)?;
         Ok(json!({"image": {"id": id, "mime": mime, "url": format!("/api/images/{id}")}}))
@@ -818,7 +826,7 @@ fn replay_with_envelopes(events: &[Event]) -> std::result::Result<(State, Vec<Va
 fn append(
     inner: &mut Inner,
     ts: String,
-    actor: &str,
+    actor: &Actor,
     entity: &model::Entity,
     kind: &str,
     data: Value,
@@ -831,13 +839,13 @@ fn append(
         .db
         .execute(
             "INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![ts, actor, project_id, item_id, kind, data.to_string()],
+            params![ts, serde_json::to_string(actor).unwrap(), project_id, item_id, kind, data.to_string()],
         )
         .map_err(db_err)?;
     let ev = Event {
         id: inner.db.last_insert_rowid(),
         ts,
-        actor: actor.into(),
+        actor: actor.clone(),
         entity: entity.clone(),
         kind: kind.into(),
         data,
@@ -864,7 +872,7 @@ fn resurface(inner: &mut Inner, ts: &dyn Fn() -> String) -> Result<()> {
             }
             _ => json!({"was": "queued"}),
         };
-        append(inner, now.clone(), DAEMON, &model::Entity::item(&id), "item.resurfaced", data)?;
+        append(inner, now.clone(), &Actor::Daemon, &model::Entity::item(&id), "item.resurfaced", data)?;
     }
     Ok(())
 }
@@ -916,16 +924,15 @@ fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<
     )?;
     let rows = stmt.query_map(params![since, limit], |r| {
         let data: String = r.get(6)?;
-        let entity = match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
-            (Some(id), _) => model::Entity::Project { project_id: id },
-            (None, Some(id)) => model::Entity::Item { item_id: id },
-            (None, None) => return Err(rusqlite::Error::InvalidColumnType(3, "entity".into(), rusqlite::types::Type::Null)),
-        };
         Ok(Event {
             id: r.get(0)?,
             ts: r.get(1)?,
-            actor: r.get(2)?,
-            entity,
+            actor: serde_json::from_str(&r.get::<_, String>(2)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
+            entity: match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
+                (Some(id), _) => model::Entity::Project { project_id: id },
+                (None, Some(id)) => model::Entity::Item { item_id: id },
+                (None, None) => return Err(rusqlite::Error::InvalidColumnType(3, "entity".into(), rusqlite::types::Type::Null)),
+            },
             kind: r.get(5)?,
             data: serde_json::from_str(&data).unwrap_or(Value::Null),
         })

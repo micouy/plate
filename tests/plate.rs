@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
-use plate::model::{self, ErrorKind, PlateError, CHART_POINTS, OPEN_MAX, PERSON};
+use plate::model::{self, Actor, ErrorKind, PlateError, CHART_POINTS, OPEN_MAX};
 use plate::server::{router, App};
 use plate::store::Store;
 use serde_json::{json, Value};
@@ -124,7 +124,7 @@ fn replay_matches_live_state_and_survives_restart() {
     let again = c.store.state();
     assert_eq!(again, live);
     assert_eq!(again.items[&id(&b)].state, model::CardState::SentBack);
-    assert_eq!(again.items[&id(&b)].closed_by.as_deref(), Some(PERSON));
+    assert_eq!(again.items[&id(&b)].closed_by.as_ref(), Some(&Actor::Person));
     assert_eq!(again.items[&id(&a)].state, model::CardState::Open);
     let conn = rusqlite::Connection::open(&c.path).unwrap();
     let row: String = conn.query_row("SELECT data_json FROM projects WHERE id='ci'", [], |r| r.get(0)).unwrap();
@@ -215,7 +215,7 @@ fn send_back_and_cancel_close_once() {
     let cancelled = c.store.cancel_item(&b, &json!({"reason": "not needed"}), "helper").unwrap()["item"].clone();
     assert_eq!(
         (&cancelled["state"], &cancelled["cancel_reason"], &cancelled["closed_by"]),
-        (&json!("cancelled"), &json!("not needed"), &json!("helper"))
+        (&json!("cancelled"), &json!("not needed"), &json!({"type":"agent","label":"helper"}))
     );
     assert_eq!(kind(c.store.patch_item(&b, &json!({"task": "new"}), "helper")), ErrorKind::Conflict);
     assert_eq!(kind(c.store.send_back_item("p-0000", &json!({"response": "ok"}))), ErrorKind::NotFound);
@@ -265,16 +265,23 @@ fn reply_brings_the_same_card_back_with_its_thread() {
     let reply = "It is. Merge it now or after the freeze?";
     let it = c.store.reply_item(&a, &json!({"text": reply}), "helper").unwrap()["item"].clone();
     assert_eq!((&it["state"], &it["closed_at"], &it["task"]), (&json!("open"), &Value::Null, &json!("Pick a or b.")));
+    let who = |v: &Value| -> String {
+        match v["type"].as_str() {
+            Some("agent") => v["label"].as_str().unwrap().to_string(),
+            Some(kind) => kind.to_string(),
+            None => v.as_str().unwrap_or("").to_string(),
+        }
+    };
     let thread: Vec<(String, String, String)> = it["thread"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|m| (m["kind"].as_str().unwrap().into(), m["by"].as_str().unwrap().into(), m["text"].as_str().unwrap().into()))
+        .map(|m| (m["kind"].as_str().unwrap().into(), who(&m["by"]), m["text"].as_str().unwrap().into()))
         .collect();
     assert_eq!(
         thread,
         vec![
-            ("response".into(), PERSON.into(), "b, if it is cheap".into()),
+            ("response".into(), "person".into(), "b, if it is cheap".into()),
             ("reply".into(), "helper".into(), reply.into())
         ]
     );
@@ -490,7 +497,7 @@ fn at_most_seven_open_cards_and_the_rest_wait_in_line() {
     assert_eq!(c.store.get_item(&id(&eighth)).unwrap()["state"], "open");
     assert_eq!(c.store.get_item(&ninth).unwrap()["state"], "queued");
     let env = c.store.envelopes().last().unwrap().clone();
-    assert_eq!((&env["type"], &env["entity"]["item_id"], &env["actor"]), (&json!("item.resurfaced"), &eighth["id"], &json!("@plate")));
+    assert_eq!((&env["type"], &env["entity"]["item_id"], &env["actor"]), (&json!("item.resurfaced"), &eighth["id"], &json!({"type":"daemon"})));
     // a queued card can be withdrawn or edited while it waits
     c.store.patch_item(&ninth, &json!({"task": "reworded"}), "helper").unwrap();
     c.store.cancel_item(&ninth, &json!({}), "helper").unwrap();
@@ -705,7 +712,7 @@ fn api_flow_and_errors() {
     }
     let (status, r) = s.call("POST", &format!("/api/items/{iid}/send-back"), Some(json!({"response": "  Go with A.  "})), &[]);
     assert_eq!((status, &r["item"]["state"], &r["item"]["response"]), (200, &json!("sent_back"), &json!("Go with A.")));
-    assert_eq!(r["item"]["closed_by"], PERSON);
+    assert_eq!(r["item"]["closed_by"], json!({"type":"person"}));
     assert_eq!(s.call("POST", &format!("/api/items/{iid}/send-back"), Some(json!({"response": "again"})), &[]).0, 409);
     assert_eq!(s.call("GET", "/api/items/p-zzzz", None, &[]).0, 404);
     assert_eq!(s.call("POST", "/api/items", Some(json!({"task": "x"})), &actor).0, 400);
@@ -928,7 +935,7 @@ fn any_label_works_end_to_end() {
         let id = format!("p{}", label.len());
         let (code, _, err) = s.cli(&["project", "add", &id, "P", "--as", label]);
         assert_eq!(code, 0, "{label}: {err}");
-        assert_eq!(s.store.get_project(&id).unwrap()["created_by"], label);
+        assert_eq!(s.store.get_project(&id).unwrap()["created_by"], json!({"type":"agent","label": label}));
     }
     // a listening label with a space keeps its name (and so its cursor)
     let _listening = Sse::open(s.port, "/api/stream?as=two%20words", &[]); // listening once its headers came
@@ -1121,7 +1128,7 @@ fn stream_without_since_only_new_events() {
     c.wait_for_ping(); // the subscriber is attached
     let it = s.store.create_item(&json!({"task": "new", "project": "w"}), "z").unwrap();
     let e = c.events(1).remove(0);
-    assert_eq!((&e["type"], &e["entity"]["item_id"], &e["actor"]), (&json!("item.created"), &it["item"]["id"], &json!("z")));
+    assert_eq!((&e["type"], &e["entity"]["item_id"], &e["actor"]), (&json!("item.created"), &it["item"]["id"], &json!({"type":"agent","label":"z"})));
 }
 
 #[test]
@@ -1136,7 +1143,7 @@ fn stream_live_push_to_two_subscribers() {
     s.store.send_back_item(&a, &json!({"response": "ok"})).unwrap();
     for c in [&mut c1, &mut c2] {
         let e = c.events(1).remove(0);
-        assert_eq!((&e["type"], &e["actor"]), (&json!("item.sent_back"), &json!(PERSON)));
+        assert_eq!((&e["type"], &e["actor"]), (&json!("item.sent_back"), &json!({"type":"person"})));
         assert_eq!(e["watchers"], json!(["a"]));
     }
     // the HTTP API path pushes too
@@ -1218,7 +1225,7 @@ fn cli_follow_mine_hears_the_person_and_the_queue() {
     let first = next();
     assert_eq!((&first["type"], &first["entity"]["item_id"]), (&json!("item.resurfaced"), &json!(waited)));
     let second = next();
-    assert_eq!((&second["type"], &second["entity"]["item_id"], &second["actor"]), (&json!("item.sent_back"), &json!(ids[1]), &json!(PERSON)));
+    assert_eq!((&second["type"], &second["entity"]["item_id"], &second["actor"]), (&json!("item.sent_back"), &json!(ids[1]), &json!({"type":"person"})));
     follow.kill().unwrap();
 }
 
@@ -1230,7 +1237,7 @@ fn a_message_goes_to_everyone_on_the_project() {
     c.project_with("ci", json!({"watchers": ["helper"]}), "agent"); // watched by agent and helper
     c.try_card("Review it.", "ci", json!({}), "carder").unwrap(); // a card's agent doesn't watch the project
     let r = c.store.message_project("ci", &json!({"text": "  Also check staging.  "})).unwrap();
-    assert_eq!((&r["message"]["text"], &r["message"]["by"]), (&json!("Also check staging."), &json!(PERSON)));
+    assert_eq!((&r["message"]["text"], &r["message"]["by"]), (&json!("Also check staging."), &json!({"type":"person"})));
     assert_eq!(r["audience"], json!(["agent", "helper"]));
     let env = c.store.envelopes().pop().unwrap();
     assert_eq!((&env["type"], &env["watchers"]), (&json!("project.message"), &json!(["agent", "helper"])));
@@ -1356,7 +1363,7 @@ fn a_deferred_card_leaves_the_plate_and_comes_back_on_time() {
     assert_eq!((&it["state"], &it["deferred_until"]), (&json!("deferred"), &json!("2026-11-23T11:30:00.000Z")));
     let env = c.store.envelopes().last().unwrap().clone();
     assert_eq!((&env["type"], &env["data"]["note"], &env["watchers"]), (&json!("item.deferred"), &json!("after the deploy"), &json!(["helper"])));
-    assert_eq!(env["actor"], PERSON);
+    assert_eq!(env["actor"], json!({"type":"person"}));
     let p = c.store.plate();
     assert!(open_ids(&c).is_empty(), "off the plate while deferred");
     assert_eq!((p["open"].clone(), p["deferred"][0]["id"].clone()), (json!(0), json!(a)));
@@ -1371,7 +1378,7 @@ fn a_deferred_card_leaves_the_plate_and_comes_back_on_time() {
     assert_eq!(types_of(&c, &a), ["item.created", "item.deferred", "item.resurfaced"]);
     let back = c.store.get_item(&a).unwrap();
     assert_eq!((&back["state"], &back["waiting_since"], back.get("deferred_until")), (&json!("open"), &json!("2026-11-23T11:30:00.000Z"), None));
-    assert_eq!(c.store.envelopes().last().unwrap()["actor"], "@plate");
+    assert_eq!(c.store.envelopes().last().unwrap()["actor"], json!({"type":"daemon"}));
 }
 
 #[test]
