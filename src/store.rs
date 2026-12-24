@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use crate::model::{self, iso, parse_time, CardState, Event, PlateError, Result, State, DAEMON, PERSON};
-use crate::presence::{self, Span};
+use crate::person_presence::{self, Span};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS events (
@@ -39,8 +39,8 @@ CREATE TABLE IF NOT EXISTS images (
   ts TEXT NOT NULL,
   actor TEXT NOT NULL
 );
--- when the person could see the plate: a page open, the machine awake and its display on (see presence.rs); not history
-CREATE TABLE IF NOT EXISTS presence (
+-- when the person could see the plate: a page open, the machine awake and its display on (see person_presence.rs); not history
+CREATE TABLE IF NOT EXISTS person_presence (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   start TEXT NOT NULL,
   end TEXT NOT NULL
@@ -52,7 +52,7 @@ pub const IMAGE_MAX_BYTES: usize = 20 * 1024 * 1024;
 
 
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
-/// Whether the display is on now (see `presence::screen_on`).
+/// Whether the display is on now (see `person_presence::screen_on`).
 pub type Screen = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The database: `$PLATE_DB`, else `~/.plate/plate.db`. A set but empty `PLATE_DB` is a mistake, not the default.
@@ -149,7 +149,7 @@ impl Drop for Listening {
 
 impl Store {
     pub fn open(path: Option<PathBuf>) -> std::result::Result<Store, String> {
-        Ok(Self::open_with_clock(path, Arc::new(Utc::now))?.with_screen(Arc::new(presence::screen_on)))
+        Ok(Self::open_with_clock(path, Arc::new(Utc::now))?.with_screen(Arc::new(person_presence::screen_on)))
     }
 
     /// With an injected clock (tests), and a display that is always on until `with_screen` says otherwise.
@@ -420,7 +420,7 @@ impl Store {
             obj.remove("messages"); // what was said is in the log and `plate project show`; the page doesn't keep it
             for card in obj.get_mut("cards").and_then(Value::as_array_mut).expect("a project has cards") {
                 let since = card["waiting_since"].as_str().and_then(parse_time).unwrap_or_default();
-                card["attended_secs"] = json!(presence::attended(&spans, since));
+                card["attended_secs"] = json!(person_presence::attended(&spans, since));
             }
         }
         let obj = view.as_object_mut().expect("the plate is an object");
@@ -603,7 +603,7 @@ impl Store {
     }
 
     /// Push the open presence span to now, or start a new one after a sleep or once the display is back on; end it
-    /// while the display is off. The daemon calls it every `presence::BEAT`.
+    /// while the display is off. The daemon calls it every `person_presence::BEAT`.
     pub fn beat(&self) {
         let mut pages = self.pages();
         if pages.open == 0 {
@@ -621,19 +621,19 @@ impl Store {
     fn beat_span(&self, pages: &mut Pages) {
         let Some((id, end)) = pages.span else { return };
         let now = (self.clock)();
-        pages.span = match presence::beat(end, now) {
-            presence::Beat::Extend => {
-                let _ = self.inner().db.execute("UPDATE presence SET end = ?1 WHERE id = ?2", params![iso(now), id]);
+        pages.span = match person_presence::beat(end, now) {
+            person_presence::Beat::Extend => {
+                let _ = self.inner().db.execute("UPDATE person_presence SET end = ?1 WHERE id = ?2", params![iso(now), id]);
                 Some((id, now))
             }
-            presence::Beat::Restart => self.start_span(),
+            person_presence::Beat::Restart => self.start_span(),
         };
     }
 
     fn start_span(&self) -> Option<(i64, DateTime<Utc>)> {
         let now = (self.clock)();
         let db = &self.inner().db;
-        db.execute("INSERT INTO presence (start, end) VALUES (?1, ?1)", params![iso(now)]).ok()?;
+        db.execute("INSERT INTO person_presence (start, end) VALUES (?1, ?1)", params![iso(now)]).ok()?;
         Some((db.last_insert_rowid(), now))
     }
 
@@ -926,7 +926,7 @@ fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<
 }
 
 fn read_spans(db: &Connection) -> rusqlite::Result<Vec<Span>> {
-    let mut stmt = db.prepare("SELECT start, end FROM presence ORDER BY id")?;
+    let mut stmt = db.prepare("SELECT start, end FROM person_presence ORDER BY id")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     Ok(rows
         .filter_map(|r| r.ok())
