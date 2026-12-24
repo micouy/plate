@@ -12,7 +12,7 @@
  * @typedef {{ opened: number, closed: number }} Point
  * @typedef {{ id: string, name: string, cards: Card[], listening: string[], activity: Point[] }} Project
  * @typedef {{ id: string, task: string, project: string, deferred_until: string }} Deferred
- * @typedef {{ projects: Project[], open: number, deferred: Deferred[], last_event_id: number }} Plate
+ * @typedef {{ projects: Project[], open: number, deferred: Deferred[] }} Plate
  * @typedef {{ id: string, url: string }} Image
  * @typedef {{ card: string } | { project: string } | null} Selection
  *   a card, or a project without cards (to message it), or nothing yet
