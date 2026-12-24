@@ -559,6 +559,26 @@ fn watcher_defaults() {
 }
 
 #[test]
+fn watchers_live_in_their_own_tables() {
+    let c = Case::new();
+    c.project_with("ci", json!({"watchers": ["helper"]}), "agent");
+    let it = c.try_card("a", "ci", json!({"watchers": ["extra"]}), "asker").unwrap();
+    let conn = rusqlite::Connection::open(&c.path).unwrap();
+    let labels = |sql: &str, key: &str| -> Vec<String> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let rows = stmt.query_map([key], |r| r.get::<_, String>(0)).unwrap();
+        let mut out: Vec<String> = rows.map(|r| r.unwrap()).collect();
+        out.sort();
+        out
+    };
+    assert_eq!(labels("SELECT label FROM project_watchers WHERE project_id=?1", "ci"), vec!["agent", "helper"]);
+    assert_eq!(labels("SELECT label FROM item_watchers WHERE item_id=?1", &id(&it)), vec!["asker", "extra"]);
+    // the snapshots keep their data, not the watcher list (that is in the tables)
+    let pj: String = conn.query_row("SELECT data_json FROM projects WHERE id='ci'", [], |r| r.get(0)).unwrap();
+    assert!(serde_json::from_str::<Value>(&pj).unwrap().get("watchers").is_none());
+}
+
+#[test]
 fn watcher_patch_replaces_with_its_own_event() {
     let c = Case::new();
     c.project();

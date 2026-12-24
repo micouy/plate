@@ -29,6 +29,17 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_entity ON events(entity_type, entity_id, id);
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
+-- who wants to hear about a project or a card: one row per watcher label (order is lost; state keeps it)
+CREATE TABLE IF NOT EXISTS project_watchers (
+  project_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  PRIMARY KEY (project_id, label)
+);
+CREATE TABLE IF NOT EXISTS item_watchers (
+  item_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  PRIMARY KEY (item_id, label)
+);
 -- delivery, not history: the last event id each label's stream was sent, so a new subscription resumes there
 CREATE TABLE IF NOT EXISTS cursors (actor TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
 -- pasted images, by content: events refer to them by id; never changed or deleted
@@ -167,6 +178,7 @@ impl Store {
         db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         let events = read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
+        materialize(&db, &state).map_err(|e| e.to_string())?; // keeps the tables in step after a schema change
         let ids = envelopes.iter().map(envelope_id).collect();
         let (published, _) = watch::channel(envelopes.len());
         let cursors = read_cursors(&db).map_err(|e| e.to_string())?;
@@ -894,14 +906,26 @@ fn private_file(path: &std::path::Path) -> std::result::Result<(), String> {
 
 fn materialize(db: &Connection, state: &State) -> rusqlite::Result<()> {
     // serde_json keeps object keys sorted, so the stored JSON is stable
+    db.execute_batch("DELETE FROM project_watchers; DELETE FROM item_watchers;")?;
     for (id, project) in &state.projects {
-        db.execute(
-            "INSERT OR REPLACE INTO projects (id, data_json) VALUES (?1, ?2)",
-            params![id, json!(project).to_string()],
-        )?;
+        let mut v = json!(project);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("watchers"); // in project_watchers
+        }
+        db.execute("INSERT OR REPLACE INTO projects (id, data_json) VALUES (?1, ?2)", params![id, v.to_string()])?;
+        for label in &project.watchers {
+            db.execute("INSERT OR REPLACE INTO project_watchers (project_id, label) VALUES (?1, ?2)", params![id, label])?;
+        }
     }
     for (id, item) in &state.items {
-        db.execute("INSERT OR REPLACE INTO items (id, data_json) VALUES (?1, ?2)", params![id, json!(item).to_string()])?;
+        let mut v = json!(item);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("watchers"); // in item_watchers
+        }
+        db.execute("INSERT OR REPLACE INTO items (id, data_json) VALUES (?1, ?2)", params![id, v.to_string()])?;
+        for label in &item.watchers {
+            db.execute("INSERT OR REPLACE INTO item_watchers (item_id, label) VALUES (?1, ?2)", params![id, label])?;
+        }
     }
     Ok(())
 }
