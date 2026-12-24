@@ -63,7 +63,7 @@ control characters. The team's tracker (Linear, Jira, GitHub issues) stays the d
 Everything is an **append-only event log**; current state is the replay of it.
 
 ```
-events(id, ts, actor, entity_type, entity_id, type, data_json)
+events(id, ts, actor, project_id, item_id, type, data_json)
 ```
 
 **Project**: `id` (slug), `name`, `watchers`. Nothing else. A project with no open cards can be
