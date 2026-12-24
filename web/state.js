@@ -10,7 +10,7 @@
  *   attended_secs: number, came_back?: boolean, defer_note?: string, deferred_until?: string
  * }} Card
  * @typedef {{ opened: number, closed: number }} Point
- * @typedef {{ id: string, name: string, cards: Card[], listening: string[], activity: Point[] }} Project
+ * @typedef {{ id: string, name: string, cards: Card[], agents: string[], listening: string[], activity: Point[] }} Project
  * @typedef {{ id: string, task: string, project: string, deferred_until: string }} Deferred
  * @typedef {{ projects: Project[], open: number, deferred: Deferred[] }} Plate
  * @typedef {{ id: string, url: string }} Image

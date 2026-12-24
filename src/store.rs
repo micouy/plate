@@ -401,8 +401,9 @@ impl Store {
         Ok(v)
     }
 
-    /// The plate view, with what only the daemon knows: per project, who of its agents is listening now, and per
-    /// card, `attended_secs`: how long it has waited while a page was open, the machine awake and its display on.
+    /// The plate view, with what only the daemon knows: per project, its agents (who watches it or its cards) and who
+    /// of them is listening now, and per card, `attended_secs`: how long it has waited while a page was open, the
+    /// machine awake and its display on.
     pub fn plate(&self) -> Value {
         self.beat();
         let inner = self.inner();
@@ -412,10 +413,12 @@ impl Store {
         let listening: Vec<String> = self.listeners.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for project in view["projects"].as_array_mut().expect("projects are a list") {
             let id = project["id"].as_str().unwrap_or_default().to_string();
-            let mut here: Vec<String> =
-                model::agents_on(&inner.state, &id).into_iter().filter(|l| listening.contains(l)).collect();
+            let mut agents = model::agents_on(&inner.state, &id);
+            agents.sort();
+            let mut here: Vec<String> = agents.iter().filter(|l| listening.contains(l)).cloned().collect();
             here.sort();
             let obj = project.as_object_mut().expect("a project is an object");
+            obj.insert("agents".into(), json!(agents));
             obj.insert("listening".into(), json!(here));
             obj.remove("messages"); // what was said is in the log and `plate project show`; the page doesn't keep it
             for card in obj.get_mut("cards").and_then(Value::as_array_mut).expect("a project has cards") {

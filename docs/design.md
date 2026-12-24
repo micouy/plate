@@ -151,7 +151,8 @@ run `plate start` if it stays). It counts nothing, since the list shows what is 
 until you send it back" only while the lock holds the plate. Toasts (what a send back or defer did, errors) show
 in the bottom-right corner, beside the list rather than over the next card.
 
-One list of every project (no limit). Each row: the name, how many of its agents listen (see messages), a tiny
+One list of every project (no limit). Each row: the name, its agents as avatars (the names on hover; the ones
+listening now in green, see messages), a tiny
 line chart of the cards opened and closed so far (both cumulative) over the project's life with the two totals
 as bare numbers in the lines' colors ("3 · 1", spelled out on hover), and its open cards as a stack: the
 oldest card in front, the deeper ones shown as sheets on the right (not clickable; browse them with `h`/`l`).
@@ -198,9 +199,8 @@ them never resizes anything. Drafts and the caret survive live refreshes. After 
 the next card in the same stack, else to the next project. The selected card scrolls to the middle of the
 screen whenever the selection moves (not on a click).
 
-Messages to a project: the person can also start the conversation. Each project's header shows how many of its
-agents follow its events right now, as a radio icon and a number (green above zero; the labels on hover), and
-its "Message" button (or `⌃m` for the selected card's project, whose button shows the key) opens a one-line
+Messages to a project: the person can also start the conversation. Each project's header shows its agents as
+avatars (green when listening now, the label on hover), and its "Message" button (or `⌃m` for the selected card's project, whose button shows the key) opens a one-line
 box under it, as wide as the cards: `↵` sends, `esc` closes, and opening it again goes on at the end of the
 draft.
 

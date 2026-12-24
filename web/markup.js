@@ -122,16 +122,27 @@ function deferredHtml(w) {
   return `<span class="deferred-note mono" title="Deferred: they come back by themselves">${mine.length} deferred · back ${esc(backAt(next))}</span>`
 }
 
+/** Two letters for an avatar: the initials of a two-word label, else its first two characters. @param {string} label */
+function badge(label) {
+  const words = label.split(/[\s._-]+/).filter(Boolean)
+  return (words.length > 1 ? words[0][0] + words[1][0] : label.slice(0, 2)).toUpperCase()
+}
+
 /**
- * How many of the agents on a project follow its events right now (who, on hover): whether a message or an answer
- * reaches someone at once. An idle project shows it only if someone does.
+ * The agents on a project (who watches it or one of its cards), as avatars with the name on hover. Who is listening
+ * now is green. An idle project shows only those who are listening.
  * @param {Project} w
  */
-function listeningHtml(w) {
-  const n = w.listening.length
-  if (!n && !w.cards.length && state.composing !== w.id) return ''
-  const title = n ? `Listening now: ${w.listening.join(', ')}` : 'No agent on this project is listening now'
-  return `<span class="listening mono${n ? '' : ' none'}" title="${esc(title)}">${icon('radio', 14)}${n}</span>`
+function agentsHtml(w) {
+  const agents = w.agents ?? []
+  const listening = new Set(w.listening)
+  if (!agents.length || (!w.cards.length && !listening.size && state.composing !== w.id)) return ''
+  const title = `Agents on this project: ${agents.map((a) => `${a}${listening.has(a) ? ' (listening)' : ''}`).join(', ')}`
+  const avatars = agents.map((a) => {
+    const on = listening.has(a)
+    return `<span class="agent${on ? ' on' : ''}" title="${esc(a)}${on ? ' — listening now' : ''}">${esc(badge(a))}</span>`
+  }).join('')
+  return `<span class="agents" title="${esc(title)}">${avatars}</span>`
 }
 
 /** @param {Project} w */
@@ -141,7 +152,7 @@ function projectHtml(w) {
   if (w.id === selectedProject()) classes.push('current')
   if (state.locked && w.cards.some((c) => c.id === state.locked)) classes.push('lock-host')
   return `<section class="${classes.join(' ')}" data-project="${esc(w.id)}">
-    <header class="project-head"><h2 class="project-name" title="${esc(w.id)}">${esc(w.name)}</h2>${deferredHtml(w)}${listeningHtml(w)}
+    <header class="project-head"><h2 class="project-name" title="${esc(w.id)}">${esc(w.name)}</h2>${deferredHtml(w)}${agentsHtml(w)}
       <button class="btn say-btn has-cap" type="button" data-say-open="${esc(w.id)}" aria-expanded="${state.composing === w.id}"
         title="Message the agents on this project">Message${cap(`${CTRL}m`)}</button>${chart(w.activity)}</header>
     ${sayHtml(w)}
