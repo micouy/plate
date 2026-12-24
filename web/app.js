@@ -364,8 +364,16 @@ function connection(live) {
   if (text) text.textContent = live ? 'live' : 'offline, reconnecting…'
 }
 
+/** @type {EventSource | undefined} */
+let source
+/** The id of the last event the stream delivered: the plate's `last_event_id` passes it when a stream died. */
+let lastHeard = 0
+
 function connect() {
+  source?.close()
+  lastHeard = state.plate?.last_event_id ?? 0
   const src = new EventSource('/api/stream?page') // `page`: the daemon counts the person as present
+  source = src
   src.onopen = () => { connection(true); refresh() }
   src.onerror = () => connection(false) // EventSource reconnects on its own
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -374,9 +382,25 @@ function connect() {
     clearTimeout(pending)
     pending = setTimeout(refresh, 100) // one fetch per burst of events
   }
-  src.addEventListener('plate', soon)
+  src.addEventListener('plate', (e) => {
+    const env = JSON.parse(/** @type {MessageEvent} */ (e).data)
+    lastHeard = Math.max(lastHeard, env.id)
+    soon()
+  })
   src.addEventListener('presence', soon) // an agent started or stopped listening
 }
+
+// After a laptop sleeps, a stream can die without an error; it just goes quiet. The plate's `last_event_id` moves on,
+// and the fetch below (every minute, and when the page comes back into view) shows it is past what the stream
+// delivered, so take a fresh stream.
+const checkStream = async () => {
+  await refresh()
+  if (state.plate && state.plate.last_event_id > lastHeard) connect()
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void checkStream()
+})
+window.addEventListener('online', () => void checkStream())
 
 // ------------------------------------------------------------------ hot reload
 
@@ -416,7 +440,7 @@ function restoreView(view) {
 // ------------------------------------------------------------------ start
 
 if (reload.restore) restoreState(reload.restore)
-setInterval(refresh, 60000) // the waits grow without events: the labels and the lock follow each minute
+setInterval(checkStream, 60000) // the waits grow without events: the labels and the lock follow each minute
 // The masthead is fixed; the page starts below it, however tall it is.
 new ResizeObserver(([e]) => document.documentElement.style.setProperty('--masthead-h', `${/** @type {HTMLElement} */ (e.target).offsetHeight}px`))
   .observe($('.masthead'))
