@@ -230,11 +230,23 @@ pub struct Event {
     pub id: i64,
     pub ts: String,
     pub actor: String,
-    pub entity_type: String,
-    pub entity_id: String,
+    /// The entity the event is about: a project or an item; exactly one is set (the table's CHECK).
+    pub project_id: Option<String>,
+    pub item_id: Option<String>,
     #[serde(rename = "type")]
     pub kind: String,
     pub data: Value,
+}
+
+impl Event {
+    /// The entity's kind and id: `("project", id)` or `("item", id)`.
+    pub fn entity(&self) -> (&'static str, &str) {
+        match (&self.project_id, &self.item_id) {
+            (Some(id), _) => ("project", id.as_str()),
+            (None, Some(id)) => ("item", id.as_str()),
+            _ => ("unknown", ""),
+        }
+    }
 }
 
 pub fn is_live(project: Option<&Project>) -> bool {
@@ -274,12 +286,13 @@ fn link_of(d: &Value) -> Option<Link> {
 
 /// Apply one event to state in place.
 pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
-    let (d, ts, eid) = (&ev.data, &ev.ts, &ev.entity_id);
-    let missing = || format!("event {} ({}) refers to unknown {} '{eid}'", ev.id, ev.kind, ev.entity_type);
+    let (kind, eid) = ev.entity();
+    let (d, ts) = (&ev.data, &ev.ts);
+    let missing = || format!("event {} ({}) refers to unknown {} '{eid}'", ev.id, ev.kind, kind);
     match ev.kind.as_str() {
         "project.created" => {
             let project = Project {
-                id: eid.clone(),
+                id: eid.to_string(),
                 name: text_of(d, "name").unwrap_or_default(),
                 watchers: labels_of(d, "watchers"),
                 created_at: ts.clone(),
@@ -288,7 +301,7 @@ pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
                 archived_at: None,
                 messages: vec![],
             };
-            state.projects.insert(eid.clone(), project);
+            state.projects.insert(eid.to_string(), project);
         }
         "project.updated" => {
             let p = state.projects.get_mut(eid).ok_or_else(missing)?;
@@ -319,7 +332,7 @@ pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
         }
         "item.created" => {
             let item = Item {
-                id: eid.clone(),
+                id: eid.to_string(),
                 task: text_of(d, "task").unwrap_or_default(),
                 link: link_of(d),
                 project: text_of(d, "project").unwrap_or_default(),
@@ -339,7 +352,7 @@ pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
                 defer_note: None,
                 came_back: false,
             };
-            state.items.insert(eid.clone(), item);
+            state.items.insert(eid.to_string(), item);
         }
         "item.updated" => {
             let it = state.items.get_mut(eid).ok_or_else(missing)?;

@@ -21,12 +21,14 @@ CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT NOT NULL,
   actor TEXT NOT NULL,
-  entity_type TEXT NOT NULL,
-  entity_id TEXT NOT NULL,
+  project_id TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED,
+  item_id TEXT REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED,
   type TEXT NOT NULL,
-  data_json TEXT NOT NULL
+  data_json TEXT NOT NULL,
+  CHECK ((project_id IS NULL) <> (item_id IS NULL))
 );
-CREATE INDEX IF NOT EXISTS events_entity ON events(entity_type, entity_id, id);
+CREATE INDEX IF NOT EXISTS events_project ON events(project_id, id);
+CREATE INDEX IF NOT EXISTS events_item ON events(item_id, id);
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
 -- delivery, not history: the last event id each label's stream was sent, so a new subscription resumes there
@@ -164,6 +166,7 @@ impl Store {
         let db = Connection::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         private_file(&path)?; // before WAL: SQLite gives its -wal and -shm files the database's permissions
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())).map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA foreign_keys=ON").map_err(|e| e.to_string())?;
         db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         let events = read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
@@ -771,10 +774,10 @@ fn read_cursors(db: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
 
 /// The watchers of the entity an event is about, in `state`.
 fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
-    let found = if ev.entity_type == "project" {
-        state.projects.get(&ev.entity_id).map(|p| p.watchers.clone())
-    } else {
-        state.items.get(&ev.entity_id).map(|i| i.watchers.clone())
+    let found = match (&ev.project_id, &ev.item_id) {
+        (Some(id), _) => state.projects.get(id).map(|p| p.watchers.clone()),
+        (None, Some(id)) => state.items.get(id).map(|i| i.watchers.clone()),
+        _ => None,
     };
     found.unwrap_or_default()
 }
@@ -783,7 +786,7 @@ fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
 /// for a change of watchers, only the labels it added or removed; for a message to a project, its audience.
 fn addressed(ev: &Event, before: &[String], state: &State) -> Vec<String> {
     match ev.kind.as_str() {
-        "project.message" => model::audience(state, &ev.entity_id),
+        "project.message" => model::audience(state, ev.project_id.as_deref().unwrap_or("")),
         "item.watchers" | "project.watchers" => {
             let after = watchers_of(ev, state);
             let added = after.iter().filter(|w| !before.contains(w));
@@ -799,7 +802,8 @@ fn apply_with_envelope(state: &mut State, ev: &Event) -> std::result::Result<Val
     let before = watchers_of(ev, state);
     model::apply(state, ev)?;
     Ok(json!({
-        "id": ev.id, "ts": ev.ts, "type": ev.kind, "entity": ev.entity_type, "entity_id": ev.entity_id,
+        "id": ev.id, "ts": ev.ts, "type": ev.kind,
+        "project_id": ev.project_id, "item_id": ev.item_id,
         "actor": ev.actor, "watchers": addressed(ev, &before, state), "data": ev.data,
     }))
 }
@@ -822,19 +826,23 @@ fn append(
     kind: &str,
     data: Value,
 ) -> Result<()> {
+    let (project_id, item_id): (Option<String>, Option<String>) = match entity_type {
+        "project" => (Some(entity_id.to_string()), None),
+        _ => (None, Some(entity_id.to_string())),
+    };
     inner
         .db
         .execute(
-            "INSERT INTO events (ts, actor, entity_type, entity_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![ts, actor, entity_type, entity_id, kind, data.to_string()],
+            "INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![ts, actor, project_id, item_id, kind, data.to_string()],
         )
         .map_err(db_err)?;
     let ev = Event {
         id: inner.db.last_insert_rowid(),
         ts,
         actor: actor.into(),
-        entity_type: entity_type.into(),
-        entity_id: entity_id.into(),
+        project_id,
+        item_id,
         kind: kind.into(),
         data,
     };
@@ -908,7 +916,7 @@ fn materialize(db: &Connection, state: &State) -> rusqlite::Result<()> {
 
 fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<Event>> {
     let mut stmt = db.prepare(
-        "SELECT id, ts, actor, entity_type, entity_id, type, data_json FROM events WHERE id > ?1 ORDER BY id LIMIT ?2",
+        "SELECT id, ts, actor, project_id, item_id, type, data_json FROM events WHERE id > ?1 ORDER BY id LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![since, limit], |r| {
         let data: String = r.get(6)?;
@@ -916,8 +924,8 @@ fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<
             id: r.get(0)?,
             ts: r.get(1)?,
             actor: r.get(2)?,
-            entity_type: r.get(3)?,
-            entity_id: r.get(4)?,
+            project_id: r.get(3)?,
+            item_id: r.get(4)?,
             kind: r.get(5)?,
             data: serde_json::from_str(&data).unwrap_or(Value::Null),
         })
