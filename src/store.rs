@@ -27,8 +27,51 @@ CREATE TABLE IF NOT EXISTS events (
   data_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_entity ON events(entity_type, entity_id, id);
-CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  archived_at TEXT
+);
+CREATE TABLE IF NOT EXISTS items (
+  id TEXT PRIMARY KEY,
+  task TEXT NOT NULL,
+  link_label TEXT,
+  link_url TEXT,
+  project_id TEXT NOT NULL,
+  from_label TEXT,
+  state TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  waiting_since TEXT NOT NULL,
+  closed_at TEXT,
+  closed_by TEXT,
+  response TEXT,
+  cancel_reason TEXT,
+  deferred_until TEXT,
+  defer_note TEXT,
+  came_back INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS item_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT,
+  images TEXT NOT NULL,
+  by TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_messages (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  images TEXT NOT NULL,
+  by TEXT NOT NULL,
+  at TEXT NOT NULL
+);
 -- who wants to hear about a project or a card: one row per watcher label (order is lost; state keeps it)
 CREATE TABLE IF NOT EXISTS project_watchers (
   project_id TEXT NOT NULL,
@@ -905,26 +948,48 @@ fn private_file(path: &std::path::Path) -> std::result::Result<(), String> {
 }
 
 fn materialize(db: &Connection, state: &State) -> rusqlite::Result<()> {
-    // serde_json keeps object keys sorted, so the stored JSON is stable
-    db.execute_batch("DELETE FROM project_watchers; DELETE FROM item_watchers;")?;
-    for (id, project) in &state.projects {
-        let mut v = json!(project);
-        if let Some(o) = v.as_object_mut() {
-            o.remove("watchers"); // in project_watchers
-        }
-        db.execute("INSERT OR REPLACE INTO projects (id, data_json) VALUES (?1, ?2)", params![id, v.to_string()])?;
-        for label in &project.watchers {
+    db.execute_batch(
+        "DELETE FROM project_watchers; DELETE FROM item_watchers; DELETE FROM item_messages; DELETE FROM project_messages;",
+    )?;
+    for (id, p) in &state.projects {
+        db.execute(
+            "INSERT OR REPLACE INTO projects (id, name, created_at, updated_at, created_by, archived_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, p.name, p.created_at, p.updated_at, p.created_by, p.archived_at],
+        )?;
+        for label in &p.watchers {
             db.execute("INSERT OR REPLACE INTO project_watchers (project_id, label) VALUES (?1, ?2)", params![id, label])?;
         }
-    }
-    for (id, item) in &state.items {
-        let mut v = json!(item);
-        if let Some(o) = v.as_object_mut() {
-            o.remove("watchers"); // in item_watchers
+        for m in &p.messages {
+            db.execute(
+                "INSERT OR REPLACE INTO project_messages (id, project_id, text, images, by, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![m.id, id, m.text, json!(m.images).to_string(), m.by, m.at],
+            )?;
         }
-        db.execute("INSERT OR REPLACE INTO items (id, data_json) VALUES (?1, ?2)", params![id, v.to_string()])?;
-        for label in &item.watchers {
+    }
+    for (id, it) in &state.items {
+        let (link_label, link_url) = match &it.link {
+            Some(l) => (Some(l.label.clone()), Some(l.url.clone())),
+            None => (None, None),
+        };
+        db.execute(
+            "INSERT OR REPLACE INTO items (id, task, link_label, link_url, project_id, from_label, state, created_at, \
+             updated_at, created_by, waiting_since, closed_at, closed_by, response, cancel_reason, deferred_until, \
+             defer_note, came_back) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            params![
+                id, it.task, link_label, link_url, it.project, it.from_, it.state.as_str(), it.created_at,
+                it.updated_at, it.created_by, it.waiting_since, it.closed_at, it.closed_by, it.response,
+                it.cancel_reason, it.deferred_until, it.defer_note, it.came_back as i64
+            ],
+        )?;
+        for label in &it.watchers {
             db.execute("INSERT OR REPLACE INTO item_watchers (item_id, label) VALUES (?1, ?2)", params![id, label])?;
+        }
+        for m in &it.thread {
+            db.execute(
+                "INSERT INTO item_messages (item_id, kind, text, images, by, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, m.kind.as_str(), m.text, json!(m.images).to_string(), m.by, m.at],
+            )?;
         }
     }
     Ok(())

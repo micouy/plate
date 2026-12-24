@@ -149,6 +149,15 @@ pub enum MessageKind {
     Reply,
 }
 
+impl MessageKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MessageKind::Response => "response",
+            MessageKind::Reply => "reply",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Message {
     pub kind: MessageKind,

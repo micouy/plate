@@ -127,8 +127,8 @@ fn replay_matches_live_state_and_survives_restart() {
     assert_eq!(again.items[&id(&b)].closed_by.as_deref(), Some(PERSON));
     assert_eq!(again.items[&id(&a)].state, model::CardState::Open);
     let conn = rusqlite::Connection::open(&c.path).unwrap();
-    let row: String = conn.query_row("SELECT data_json FROM projects WHERE id='ci'", [], |r| r.get(0)).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&row).unwrap()["name"], "Renamed");
+    let name: String = conn.query_row("SELECT name FROM projects WHERE id='ci'", [], |r| r.get(0)).unwrap();
+    assert_eq!(name, "Renamed");
     assert_eq!(c.store.rebuild().unwrap(), live);
 }
 
@@ -573,9 +573,16 @@ fn watchers_live_in_their_own_tables() {
     };
     assert_eq!(labels("SELECT label FROM project_watchers WHERE project_id=?1", "ci"), vec!["agent", "helper"]);
     assert_eq!(labels("SELECT label FROM item_watchers WHERE item_id=?1", &id(&it)), vec!["asker", "extra"]);
-    // the snapshots keep their data, not the watcher list (that is in the tables)
-    let pj: String = conn.query_row("SELECT data_json FROM projects WHERE id='ci'", [], |r| r.get(0)).unwrap();
-    assert!(serde_json::from_str::<Value>(&pj).unwrap().get("watchers").is_none());
+    // real columns, not an opaque data_json blob
+    let cols: Vec<String> = conn
+        .prepare("PRAGMA table_info(projects)")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(1))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert!(cols.iter().any(|c| c == "name"), "{cols:?}");
+    assert!(!cols.iter().any(|c| c == "data_json"), "{cols:?}");
 }
 
 #[test]
