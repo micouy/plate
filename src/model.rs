@@ -760,7 +760,11 @@ pub fn validate_item_patch(body: &Value, item: &Item, state: &State) -> Result<I
         return Err(PlateError::invalid("nothing to update"));
     }
     if !matches!(item.state, CardState::Open | CardState::Deferred | CardState::Queued) {
-        return Err(PlateError::conflict(format!("{} is {}; only cards still waiting for the person can change", item.id, item.state.as_str())));
+        // The link can still be corrected after the person sent the card back: where it points may have moved on.
+        let only_link = body.keys().all(|k| k == "link");
+        if !(only_link && item.state == CardState::SentBack) {
+            return Err(PlateError::conflict(format!("{} is {}; only cards still waiting for the person can change", item.id, item.state.as_str())));
+        }
     }
     item_fields(body, state)
 }

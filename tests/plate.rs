@@ -214,6 +214,26 @@ fn edit_and_move() {
     assert_eq!((&it["task"], &it["project"]), (&json!("New text."), &json!("other")));
 }
 
+#[test]
+fn the_link_can_be_corrected_after_a_send_back() {
+    // given a card the person sent back, with a link
+    let c = Case::new();
+    c.project();
+    let a = id(&c.try_card("Check the doc", "ci", json!({"link": {"label": "Doc", "url": "https://example.com/a"}}), "helper").unwrap());
+    c.store.send_back_item(&a, &json!({"response": "done"})).unwrap();
+
+    // when its link changes, then it is kept and the rest of the card does not
+    let it = c.store.patch_item(&a, &json!({"link": {"label": "Doc", "url": "https://example.com/b"}}), "helper").unwrap()["item"].clone();
+    assert_eq!(it["link"]["url"], json!("https://example.com/b"));
+    assert_eq!(it["state"], json!("sent_back"));
+    assert_eq!(kind(c.store.patch_item(&a, &json!({"task": "new"}), "helper")), ErrorKind::Conflict);
+
+    // and a cancelled card's link stays frozen
+    let b = id(&c.card("b"));
+    c.store.cancel_item(&b, &json!({}), "helper").unwrap();
+    assert_eq!(kind(c.store.patch_item(&b, &json!({"link": null}), "helper")), ErrorKind::Conflict);
+}
+
 // ------------------------------------------------------------------ conversation
 
 #[test]
