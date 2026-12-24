@@ -366,16 +366,13 @@ function connection(live) {
 
 /** @type {EventSource | undefined} */
 let source
-let lastBeat = Date.now()
 
 function connect() {
   source?.close()
-  lastBeat = Date.now()
   const src = new EventSource('/api/stream?page') // `page`: the daemon counts the person as present
   source = src
-  src.onopen = () => { lastBeat = Date.now(); connection(true); refresh() }
+  src.onopen = () => { connection(true); refresh() }
   src.onerror = () => connection(false) // EventSource reconnects on its own
-  src.addEventListener('ping', () => { lastBeat = Date.now() }) // the daemon's beat, every 15s
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let pending
   const soon = () => {
@@ -386,14 +383,19 @@ function connect() {
   src.addEventListener('presence', soon) // an agent started or stopped listening
 }
 
-// A stream can die quietly after a laptop sleep: the browser keeps a dead connection and readyState stays OPEN.
-// The daemon pings every 15 s; two missed beats on a visible page mean it is gone, so take a fresh stream.
-const checkBeat = () => {
-  if (document.visibilityState === 'visible' && Date.now() - lastBeat > 40000) connect()
-}
-setInterval(checkBeat, 10000)
+// A stream can die quietly after the page or the laptop sleeps: the browser keeps the dead connection, EventSource
+// reports no error. The page's own timer notices a sleep (a tick that comes much later than expected) and takes a
+// fresh stream; so does a tab that was hidden for a while.
+let lastTick = Date.now()
+setInterval(() => {
+  const now = Date.now()
+  if (document.visibilityState === 'visible' && now - lastTick > 15000) connect()
+  lastTick = now
+}, 5000)
+let hiddenAt = 0
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') checkBeat()
+  if (document.visibilityState === 'hidden') hiddenAt = Date.now()
+  else if (hiddenAt && Date.now() - hiddenAt > 30000) connect()
 })
 
 // ------------------------------------------------------------------ hot reload
