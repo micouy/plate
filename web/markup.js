@@ -122,16 +122,24 @@ function deferredHtml(w) {
   return `<span class="deferred-note mono" title="Deferred: they come back by themselves">${mine.length} deferred · back ${esc(backAt(next))}</span>`
 }
 
+/** Two letters for an avatar: the initials of a two-word label, else its first two characters. @param {string} label */
+function badge(label) {
+  const words = label.split(/[\s._-]+/).filter(Boolean)
+  return (words.length > 1 ? words[0][0] + words[1][0] : label.slice(0, 2)).toUpperCase()
+}
+
 /**
- * How many of the agents on a project follow its events right now (who, on hover): whether a message or an answer
- * reaches someone at once. An idle project shows it only if someone does.
+ * The agents listening to the project right now, as stamp avatars with the label on hover: whether a message or an
+ * answer reaches someone at once. An idle project shows it only if someone is listening.
  * @param {Project} w
  */
 function listeningHtml(w) {
   const n = w.listening.length
   if (!n && !w.cards.length && state.composing !== w.id) return ''
   const title = n ? `Listening now: ${w.listening.join(', ')}` : 'No agent on this project is listening now'
-  return `<span class="listening mono${n ? '' : ' none'}" title="${esc(title)}">${icon('radio', 14)}${n}</span>`
+  if (!n) return `<span class="listening none" title="${esc(title)}">${icon('radio', 14)}</span>`
+  const avatars = w.listening.map((a) => `<span class="agent" title="${esc(a)}">${esc(badge(a))}</span>`).join('')
+  return `<span class="listening" title="${esc(title)}">${avatars}</span>`
 }
 
 /** @param {Project} w */
