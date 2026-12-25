@@ -2,7 +2,7 @@
 
 pub mod cli;
 pub mod model;
-pub mod person_presence;
+pub mod viewing;
 pub mod server;
 pub mod store;
 pub mod when;
