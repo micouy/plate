@@ -760,7 +760,7 @@ pub fn validate_item_patch(body: &Value, item: &Item, state: &State) -> Result<I
         return Err(PlateError::invalid("nothing to update"));
     }
     if !matches!(item.state, CardState::Open | CardState::Deferred | CardState::Queued) {
-        // A sent-back card's link can still be corrected if its destination has changed.
+        // A sent-back card's link can still be corrected: what it points to may change after the answer.
         let only_link = body.keys().all(|k| k == "link");
         if !(only_link && item.state == CardState::SentBack) {
             return Err(PlateError::conflict(format!("{} is {}; only cards still waiting for the person can change", item.id, item.state.as_str())));
