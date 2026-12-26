@@ -224,14 +224,41 @@ pub struct State {
     pub items: IndexMap<String, Item>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Entity {
+    Project { project_id: String },
+    Item { item_id: String },
+}
+
+impl Entity {
+    pub fn item(id: impl Into<String>) -> Entity {
+        Entity::Item { item_id: id.into() }
+    }
+    pub fn project(id: impl Into<String>) -> Entity {
+        Entity::Project { project_id: id.into() }
+    }
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Entity::Project { .. } => "project",
+            Entity::Item { .. } => "item",
+        }
+    }
+    pub fn id(&self) -> &str {
+        match self {
+            Entity::Project { project_id } => project_id,
+            Entity::Item { item_id } => item_id,
+        }
+    }
+}
+
 /// One entry of the append-only log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub id: i64,
     pub ts: String,
     pub actor: String,
-    pub entity_type: String,
-    pub entity_id: String,
+    pub entity: Entity,
     #[serde(rename = "type")]
     pub kind: String,
     pub data: Value,
@@ -274,12 +301,13 @@ fn link_of(d: &Value) -> Option<Link> {
 
 /// Apply one event to state in place.
 pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
-    let (d, ts, eid) = (&ev.data, &ev.ts, &ev.entity_id);
-    let missing = || format!("event {} ({}) refers to unknown {} '{eid}'", ev.id, ev.kind, ev.entity_type);
+    let (kind, eid) = (ev.entity.kind(), ev.entity.id());
+    let (d, ts) = (&ev.data, &ev.ts);
+    let missing = || format!("event {} ({}) refers to unknown {} '{eid}'", ev.id, ev.kind, kind);
     match ev.kind.as_str() {
         "project.created" => {
             let project = Project {
-                id: eid.clone(),
+                id: eid.to_string(),
                 name: text_of(d, "name").unwrap_or_default(),
                 watchers: labels_of(d, "watchers"),
                 created_at: ts.clone(),
@@ -288,7 +316,7 @@ pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
                 archived_at: None,
                 messages: vec![],
             };
-            state.projects.insert(eid.clone(), project);
+            state.projects.insert(eid.to_string(), project);
         }
         "project.updated" => {
             let p = state.projects.get_mut(eid).ok_or_else(missing)?;
@@ -319,7 +347,7 @@ pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
         }
         "item.created" => {
             let item = Item {
-                id: eid.clone(),
+                id: eid.to_string(),
                 task: text_of(d, "task").unwrap_or_default(),
                 link: link_of(d),
                 project: text_of(d, "project").unwrap_or_default(),
@@ -339,7 +367,7 @@ pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
                 defer_note: None,
                 came_back: false,
             };
-            state.items.insert(eid.clone(), item);
+            state.items.insert(eid.to_string(), item);
         }
         "item.updated" => {
             let it = state.items.get_mut(eid).ok_or_else(missing)?;

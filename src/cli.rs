@@ -171,7 +171,7 @@ examples:
     #[command(after_help = "\
 Without --follow: the newest --limit events (after --since, if given), oldest first, with data.
 With --follow: streams events as they happen (from /api/stream, server-sent events):
-envelopes {id, ts, type, entity, entity_id, actor, watchers, data}. It picks up where your
+envelopes {id, ts, type, entity, actor, watchers, data}. It picks up where your
 last --follow (same --as) stopped, so nothing that happened in between is missed; the first time,
 it starts from now, after any message to your projects that nobody has received. --since N
 replays from event N instead. While it runs, the person sees you as listening.
@@ -783,13 +783,14 @@ fn print_event(e: &Value) {
         });
     let summary = (summary + &files_note(d)).trim().to_string();
     // not cut short: a response is the answer whoever asked is waiting for; its lines stay in their column
+    let eid = serde_json::from_value::<model::Entity>(e["entity"].clone()).map(|x| x.id().to_string()).unwrap_or_default();
     let head = format!(
         "{:>5}  {:<16} {:<12} {:<20} {:<14} ",
         e["id"],
         when(s(e, "ts")),
         s(e, "actor"),
         s(e, "type"),
-        s(e, "entity_id")
+        eid
     );
     say!("{head}{}", indent(&summary, head.chars().count()));
 }

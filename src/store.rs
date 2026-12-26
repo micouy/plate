@@ -21,12 +21,14 @@ CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT NOT NULL,
   actor TEXT NOT NULL,
-  entity_type TEXT NOT NULL,
-  entity_id TEXT NOT NULL,
+  project_id TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED,
+  item_id TEXT REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED,
   type TEXT NOT NULL,
-  data_json TEXT NOT NULL
+  data_json TEXT NOT NULL,
+  CHECK ((project_id IS NULL) <> (item_id IS NULL))
 );
-CREATE INDEX IF NOT EXISTS events_entity ON events(entity_type, entity_id, id);
+CREATE INDEX IF NOT EXISTS events_project ON events(project_id, id);
+CREATE INDEX IF NOT EXISTS events_item ON events(item_id, id);
 CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
 -- delivery, not history: the last event id each label's stream was sent, so a new subscription resumes there
@@ -164,6 +166,7 @@ impl Store {
         let db = Connection::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         private_file(&path)?; // before WAL: SQLite gives its -wal and -shm files the database's permissions
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())).map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA foreign_keys=ON").map_err(|e| e.to_string())?;
         db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         let events = read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
@@ -301,7 +304,7 @@ impl Store {
         let id = self.tx(|inner, ts| {
             let data = model::validate_item_create(body, &inner.state, actor)?;
             let id = new_item_id(&inner.state)?;
-            append(inner, ts(), actor, "item", &id, "item.created", data)?;
+            append(inner, ts(), actor, &model::Entity::item(&id), "item.created", data)?;
             resurface(inner, ts)?;
             Ok(id)
         })?;
@@ -314,10 +317,10 @@ impl Store {
             model::may_change_item(&item, actor)?;
             let fields = model::validate_item_patch(body, &item, &inner.state)?;
             if let Some(data) = fields.update_data() {
-                append(inner, ts(), actor, "item", item_id, "item.updated", data)?;
+                append(inner, ts(), actor, &model::Entity::item(item_id), "item.updated", data)?;
             }
             if let Some(watchers) = fields.watchers.filter(|w| *w != item.watchers) {
-                append(inner, ts(), actor, "item", item_id, "item.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), actor, &model::Entity::item(item_id), "item.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -329,7 +332,7 @@ impl Store {
         self.tx(|inner, ts| {
             let data = model::validate_send_back(body, item(&inner.state, item_id)?)?;
             check_images(&inner.db, &data)?;
-            append(inner, ts(), PERSON, "item", item_id, "item.sent_back", data)?;
+            append(inner, ts(), PERSON, &model::Entity::item(item_id), "item.sent_back", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -341,7 +344,7 @@ impl Store {
             let it = item(&inner.state, item_id)?;
             model::may_change_item(it, actor)?;
             let data = model::validate_reply(body, it, &inner.state)?;
-            append(inner, ts(), actor, "item", item_id, "item.replied", data)?;
+            append(inner, ts(), actor, &model::Entity::item(item_id), "item.replied", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -356,7 +359,7 @@ impl Store {
                 model::may_cancel_item(it, actor)?;
             }
             let data = model::validate_cancel(&body, it)?;
-            append(inner, ts(), actor, "item", item_id, "item.cancelled", data)?;
+            append(inner, ts(), actor, &model::Entity::item(item_id), "item.cancelled", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -367,7 +370,7 @@ impl Store {
         let now = (self.clock)().with_timezone(&chrono::Local);
         self.tx(|inner, ts| {
             let data = model::validate_defer(body, item(&inner.state, item_id)?, &now)?;
-            append(inner, ts(), PERSON, "item", item_id, "item.deferred", data)?;
+            append(inner, ts(), PERSON, &model::Entity::item(item_id), "item.deferred", data)?;
             resurface(inner, ts) // "defer now", or room for a card that was due
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -434,7 +437,7 @@ impl Store {
     pub fn create_project(&self, body: &Value, actor: &str) -> Result<Value> {
         let id = self.tx(|inner, ts| {
             let (id, data) = model::validate_project_create(body, &inner.state, actor)?;
-            append(inner, ts(), actor, "project", &id, "project.created", data)?;
+            append(inner, ts(), actor, &model::Entity::project(&id), "project.created", data)?;
             Ok(id)
         })?;
         Ok(json!({"project": self.get_project(&id)?}))
@@ -446,10 +449,10 @@ impl Store {
             model::may_change_project(&project, actor)?;
             let (name, watchers) = model::validate_project_patch(body)?;
             if let Some(name) = name.filter(|n| *n != project.name) {
-                append(inner, ts(), actor, "project", project_id, "project.updated", json!({"name": name}))?;
+                append(inner, ts(), actor, &model::Entity::project(project_id), "project.updated", json!({"name": name}))?;
             }
             if let Some(watchers) = watchers.filter(|w| *w != project.watchers) {
-                append(inner, ts(), actor, "project", project_id, "project.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), actor, &model::Entity::project(project_id), "project.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -462,7 +465,7 @@ impl Store {
             live_project(&inner.state, project_id)?;
             let data = model::validate_project_message(body)?;
             check_images(&inner.db, &data)?;
-            append(inner, ts(), PERSON, "project", project_id, "project.message", data)?;
+            append(inner, ts(), PERSON, &model::Entity::project(project_id), "project.message", data)?;
             Ok(inner.db.last_insert_rowid())
         })?;
         let state = self.inner().state.clone();
@@ -475,7 +478,7 @@ impl Store {
         self.tx(|inner, ts| {
             model::may_change_project(live_project(&inner.state, project_id)?, actor)?;
             model::validate_project_archive(project_id, &inner.state)?;
-            append(inner, ts(), actor, "project", project_id, "project.archived", json!({}))
+            append(inner, ts(), actor, &model::Entity::project(project_id), "project.archived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }
@@ -487,7 +490,7 @@ impl Store {
             if project.archived_at.is_none() {
                 return Err(PlateError::conflict(format!("project '{project_id}' is not archived")));
             }
-            append(inner, ts(), actor, "project", project_id, "project.unarchived", json!({}))
+            append(inner, ts(), actor, &model::Entity::project(project_id), "project.unarchived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }
@@ -771,10 +774,9 @@ fn read_cursors(db: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
 
 /// The watchers of the entity an event is about, in `state`.
 fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
-    let found = if ev.entity_type == "project" {
-        state.projects.get(&ev.entity_id).map(|p| p.watchers.clone())
-    } else {
-        state.items.get(&ev.entity_id).map(|i| i.watchers.clone())
+    let found = match &ev.entity {
+        model::Entity::Project { project_id } => state.projects.get(project_id).map(|p| p.watchers.clone()),
+        model::Entity::Item { item_id } => state.items.get(item_id).map(|i| i.watchers.clone()),
     };
     found.unwrap_or_default()
 }
@@ -783,7 +785,7 @@ fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
 /// for a change of watchers, only the labels it added or removed; for a message to a project, its audience.
 fn addressed(ev: &Event, before: &[String], state: &State) -> Vec<String> {
     match ev.kind.as_str() {
-        "project.message" => model::audience(state, &ev.entity_id),
+        "project.message" => model::audience(state, ev.entity.id()),
         "item.watchers" | "project.watchers" => {
             let after = watchers_of(ev, state);
             let added = after.iter().filter(|w| !before.contains(w));
@@ -799,7 +801,7 @@ fn apply_with_envelope(state: &mut State, ev: &Event) -> std::result::Result<Val
     let before = watchers_of(ev, state);
     model::apply(state, ev)?;
     Ok(json!({
-        "id": ev.id, "ts": ev.ts, "type": ev.kind, "entity": ev.entity_type, "entity_id": ev.entity_id,
+        "id": ev.id, "ts": ev.ts, "type": ev.kind, "entity": ev.entity,
         "actor": ev.actor, "watchers": addressed(ev, &before, state), "data": ev.data,
     }))
 }
@@ -817,24 +819,26 @@ fn append(
     inner: &mut Inner,
     ts: String,
     actor: &str,
-    entity_type: &str,
-    entity_id: &str,
+    entity: &model::Entity,
     kind: &str,
     data: Value,
 ) -> Result<()> {
+    let (project_id, item_id) = match entity {
+        model::Entity::Project { project_id } => (Some(project_id.as_str()), None),
+        model::Entity::Item { item_id } => (None, Some(item_id.as_str())),
+    };
     inner
         .db
         .execute(
-            "INSERT INTO events (ts, actor, entity_type, entity_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![ts, actor, entity_type, entity_id, kind, data.to_string()],
+            "INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![ts, actor, project_id, item_id, kind, data.to_string()],
         )
         .map_err(db_err)?;
     let ev = Event {
         id: inner.db.last_insert_rowid(),
         ts,
         actor: actor.into(),
-        entity_type: entity_type.into(),
-        entity_id: entity_id.into(),
+        entity: entity.clone(),
         kind: kind.into(),
         data,
     };
@@ -860,7 +864,7 @@ fn resurface(inner: &mut Inner, ts: &dyn Fn() -> String) -> Result<()> {
             }
             _ => json!({"was": "queued"}),
         };
-        append(inner, now.clone(), DAEMON, "item", &id, "item.resurfaced", data)?;
+        append(inner, now.clone(), DAEMON, &model::Entity::item(&id), "item.resurfaced", data)?;
     }
     Ok(())
 }
@@ -908,16 +912,20 @@ fn materialize(db: &Connection, state: &State) -> rusqlite::Result<()> {
 
 fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<Event>> {
     let mut stmt = db.prepare(
-        "SELECT id, ts, actor, entity_type, entity_id, type, data_json FROM events WHERE id > ?1 ORDER BY id LIMIT ?2",
+        "SELECT id, ts, actor, project_id, item_id, type, data_json FROM events WHERE id > ?1 ORDER BY id LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![since, limit], |r| {
         let data: String = r.get(6)?;
+        let entity = match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
+            (Some(id), _) => model::Entity::Project { project_id: id },
+            (None, Some(id)) => model::Entity::Item { item_id: id },
+            (None, None) => return Err(rusqlite::Error::InvalidColumnType(3, "entity".into(), rusqlite::types::Type::Null)),
+        };
         Ok(Event {
             id: r.get(0)?,
             ts: r.get(1)?,
             actor: r.get(2)?,
-            entity_type: r.get(3)?,
-            entity_id: r.get(4)?,
+            entity,
             kind: r.get(5)?,
             data: serde_json::from_str(&data).unwrap_or(Value::Null),
         })
