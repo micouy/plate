@@ -2,7 +2,7 @@
 
 pub mod cli;
 pub mod model;
-pub mod attention_spans;
+pub mod attention_span;
 pub mod server;
 pub mod store;
 pub mod when;
