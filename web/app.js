@@ -364,10 +364,24 @@ function connection(live) {
   if (text) text.textContent = live ? 'live' : 'offline, reconnecting…'
 }
 
+/** @type {EventSource | undefined} */
+let source
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let retry
+
 function connect() {
+  clearTimeout(retry)
+  source?.close()
   const src = new EventSource('/api/stream?page') // `page`: the daemon counts the person as present
+  source = src
   src.onopen = () => { connection(true); refresh() }
-  src.onerror = () => connection(false) // EventSource reconnects on its own
+  // EventSource retries by itself, but after a sleep that retry can sit in CONNECTING forever: drop it and open
+  // a fresh stream instead.
+  src.onerror = () => {
+    connection(false)
+    if (source !== src) return
+    retry = setTimeout(connect, 2000)
+  }
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let pending
   const soon = () => {
