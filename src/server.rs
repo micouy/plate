@@ -260,10 +260,10 @@ fn body_json(headers: &HeaderMap, body: &Bytes) -> Result<Value, PlateError> {
 }
 
 /// The agent making the request: X-Plate-Actor, percent-encoded UTF-8 (so any label fits in a header).
-fn actor(headers: &HeaderMap) -> Result<String, PlateError> {
+fn actor(headers: &HeaderMap) -> Result<model::Actor, PlateError> {
     let raw = headers.get("X-Plate-Actor").map(|v| v.to_str().map_err(|_| PlateError::invalid("X-Plate-Actor must be percent-encoded UTF-8")));
     let label = raw.transpose()?.map(percent_decode).transpose()?;
-    model::agent_label(label.as_deref())
+    model::agent_label(label.as_deref()).map(|label| model::Actor::Agent { label })
 }
 
 /// What the person does (send back, defer, messages, images) is recorded as `@person`: only the web UI does it.

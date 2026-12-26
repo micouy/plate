@@ -9,7 +9,7 @@ and projects through the CLI, each under an opaque label it picks (`from: "helpe
 through the web UI: send back, defer and messages to a project are theirs alone, so the CLI doesn't offer
 them.
 
-In the log an agent's actor is its label, the person's is `@person` and the daemon's own is `@plate`. A label
+In the log an agent's actor is `{"type": "agent", "label": label}`, the person's is `{"type": "person"}` and the daemon's own is `{"type": "daemon"}`. A label
 is 1 to 80 characters on one line: letters and digits of any script, spaces and punctuation, with no control,
 bidi or zero-width characters, and not starting with `@`. Over HTTP an agent sends it percent-encoded in
 `X-Plate-Actor`.
@@ -90,7 +90,7 @@ thread      the conversation after the task: the person's responses and the repl
 waiting_since  when it last came onto the plate (created, or back with a reply); while queued, when it joined the queue
 ```
 
-- The person's only answer is **Send back** (`item.sent_back`, by `@person`), with a response text, images or both;
+- The person's only answer is **Send back** (`item.sent_back`, by `person`), with a response text, images or both;
   the event also carries the card's `task`, so whoever reads the stream knows which card was answered. Whoever
   asked hears it through the event stream (or by reading the card), and decides what it means.
 - The asker can **cancel** a card that is no longer needed (`item.cancelled`, optional reason).
@@ -106,7 +106,7 @@ waiting_since  when it last came onto the plate (created, or back with a reply);
   brings you back to the box at any point.
 - The person can also **defer** an open card (`item.deferred`, with `deferred_until`, always later than now,
   and an optional `note`): it leaves the plate and the daemon brings it back then by itself
-  (`item.resurfaced`, by `@plate`, carrying `was: "deferred"`, the `deferred_until` and the `note` again for
+  (`item.resurfaced`, by `daemon`, carrying `was: "deferred"`, the `deferred_until` and the `note` again for
   its agent), so nobody has to remember it. A deferred card isn't on the page, so it can't be deferred again;
   "now" or a past time is refused. In the UI the response ends with the command: `remind me fri 14:00`,
   `remind in 2h`, `defer until 5 dec` (the words: `defer`, `remind` or `remind me`, then optionally
@@ -137,7 +137,7 @@ waiting_since  when it last came onto the plate (created, or back with a reply);
 - At most 7 cards are open at once. An eighth card, or a reply that would bring one back, **waits in line**:
   the card is `queued` (`"queued": true` on its `item.created` or `item.replied`), off the plate and out of the
   count, and its agent keeps working. Whenever a slot frees (a send back, a cancel, a defer), the daemon fills it
-  at once, by itself (`item.resurfaced`, by `@plate`): first the **due reminders**, deferred cards whose time has
+  at once, by itself (`item.resurfaced`, by `daemon`): first the **due reminders**, deferred cards whose time has
   come, the earliest due first, since the person already took them on; only when no reminder is due the
   **queued cards**, the longest waiting (earliest arrival) first. While any card waits in line, a new one queues
   behind it even if a slot is free. A queued card can be edited or cancelled; the person can't answer it until
