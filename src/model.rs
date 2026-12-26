@@ -230,7 +230,6 @@ pub struct Event {
     pub id: i64,
     pub ts: String,
     pub actor: String,
-    /// The entity the event is about: a project or an item; exactly one is set (the table's CHECK).
     pub project_id: Option<String>,
     pub item_id: Option<String>,
     #[serde(rename = "type")]
@@ -239,7 +238,6 @@ pub struct Event {
 }
 
 impl Event {
-    /// The entity's kind and id: `("project", id)` or `("item", id)`.
     pub fn entity(&self) -> (&'static str, &str) {
         match (&self.project_id, &self.item_id) {
             (Some(id), _) => ("project", id.as_str()),
