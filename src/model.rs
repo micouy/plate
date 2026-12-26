@@ -224,27 +224,38 @@ pub struct State {
     pub items: IndexMap<String, Item>,
 }
 
+/// The entity an event is about: a project or an item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Entity {
+    Project { id: String },
+    Item { id: String },
+}
+
+impl Entity {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Entity::Project { .. } => "project",
+            Entity::Item { .. } => "item",
+        }
+    }
+    pub fn id(&self) -> &str {
+        match self {
+            Entity::Project { id } | Entity::Item { id } => id,
+        }
+    }
+}
+
 /// One entry of the append-only log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub id: i64,
     pub ts: String,
     pub actor: String,
-    pub project_id: Option<String>,
-    pub item_id: Option<String>,
+    pub entity: Entity,
     #[serde(rename = "type")]
     pub kind: String,
     pub data: Value,
-}
-
-impl Event {
-    pub fn entity(&self) -> (&'static str, &str) {
-        match (&self.project_id, &self.item_id) {
-            (Some(id), _) => ("project", id.as_str()),
-            (None, Some(id)) => ("item", id.as_str()),
-            _ => ("unknown", ""),
-        }
-    }
 }
 
 pub fn is_live(project: Option<&Project>) -> bool {
@@ -284,7 +295,7 @@ fn link_of(d: &Value) -> Option<Link> {
 
 /// Apply one event to state in place.
 pub fn apply(state: &mut State, ev: &Event) -> std::result::Result<(), String> {
-    let (kind, eid) = ev.entity();
+    let (kind, eid) = (ev.entity.kind(), ev.entity.id());
     let (d, ts) = (&ev.data, &ev.ts);
     let missing = || format!("event {} ({}) refers to unknown {} '{eid}'", ev.id, ev.kind, kind);
     match ev.kind.as_str() {

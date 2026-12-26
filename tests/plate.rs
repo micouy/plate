@@ -491,7 +491,7 @@ fn at_most_seven_open_cards_and_the_rest_wait_in_line() {
     assert_eq!(c.store.get_item(&id(&eighth)).unwrap()["state"], "open");
     assert_eq!(c.store.get_item(&ninth).unwrap()["state"], "queued");
     let env = c.store.envelopes().last().unwrap().clone();
-    assert_eq!((&env["type"], &env["item_id"], &env["actor"]), (&json!("item.resurfaced"), &eighth["id"], &json!("@plate")));
+    assert_eq!((&env["type"], &env["entity"]["id"], &env["actor"]), (&json!("item.resurfaced"), &eighth["id"], &json!("@plate")));
     // a queued card can be withdrawn or edited while it waits
     c.store.patch_item(&ninth, &json!({"task": "reworded"}), "helper").unwrap();
     c.store.cancel_item(&ninth, &json!({}), "helper").unwrap();
@@ -621,7 +621,7 @@ fn envelopes_carry_watchers_after_the_event() {
     // a change of watchers is for the labels it added or removed only
     assert_eq!(envs[envs.len() - 1]["watchers"], json!(["only", "helper"]));
     assert_eq!(envs[envs.len() - 2]["watchers"], json!(["helper"]));
-    assert_eq!(keys(&envs[envs.len() - 1]), sorted(vec!["id", "ts", "type", "project_id", "item_id", "actor", "watchers", "data"]));
+    assert_eq!(keys(&envs[envs.len() - 1]), sorted(vec!["id", "ts", "type", "entity", "actor", "watchers", "data"]));
     c.store.send_back_item(&it, &json!({"response": "Done, merged."})).unwrap();
     assert_eq!(c.store.envelopes().last().unwrap()["data"], json!({"response": "Done, merged.", "task": "a"}));
 }
@@ -1122,7 +1122,7 @@ fn stream_without_since_only_new_events() {
     c.wait_for_ping(); // the subscriber is attached
     let it = s.store.create_item(&json!({"task": "new", "project": "w"}), "z").unwrap();
     let e = c.events(1).remove(0);
-    assert_eq!((&e["type"], &e["item_id"], &e["actor"]), (&json!("item.created"), &it["item"]["id"], &json!("z")));
+    assert_eq!((&e["type"], &e["entity"]["id"], &e["actor"]), (&json!("item.created"), &it["item"]["id"], &json!("z")));
 }
 
 #[test]
@@ -1217,9 +1217,9 @@ fn cli_follow_mine_hears_the_person_and_the_queue() {
 
     let mut next = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
     let first = next();
-    assert_eq!((&first["type"], &first["item_id"]), (&json!("item.resurfaced"), &json!(waited)));
+    assert_eq!((&first["type"], &first["entity"]["id"]), (&json!("item.resurfaced"), &json!(waited)));
     let second = next();
-    assert_eq!((&second["type"], &second["item_id"], &second["actor"]), (&json!("item.sent_back"), &json!(ids[1]), &json!(PERSON)));
+    assert_eq!((&second["type"], &second["entity"]["id"], &second["actor"]), (&json!("item.sent_back"), &json!(ids[1]), &json!(PERSON)));
     follow.kill().unwrap();
 }
 
@@ -1340,7 +1340,7 @@ fn the_lock_leaves_out_time_the_display_was_off() {
 // ------------------------------------------------------------------ deferring
 
 fn types_of(c: &Case, card: &str) -> Vec<String> {
-    c.store.envelopes().iter().filter(|e| e["item_id"] == card).map(|e| e["type"].as_str().unwrap().to_string()).collect()
+    c.store.envelopes().iter().filter(|e| e["entity"]["id"] == card).map(|e| e["type"].as_str().unwrap().to_string()).collect()
 }
 
 fn open_ids(c: &Case) -> Vec<String> {

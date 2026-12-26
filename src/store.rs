@@ -774,10 +774,9 @@ fn read_cursors(db: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
 
 /// The watchers of the entity an event is about, in `state`.
 fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
-    let found = match (&ev.project_id, &ev.item_id) {
-        (Some(id), _) => state.projects.get(id).map(|p| p.watchers.clone()),
-        (None, Some(id)) => state.items.get(id).map(|i| i.watchers.clone()),
-        _ => None,
+    let found = match &ev.entity {
+        model::Entity::Project { id } => state.projects.get(id).map(|p| p.watchers.clone()),
+        model::Entity::Item { id } => state.items.get(id).map(|i| i.watchers.clone()),
     };
     found.unwrap_or_default()
 }
@@ -786,7 +785,7 @@ fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
 /// for a change of watchers, only the labels it added or removed; for a message to a project, its audience.
 fn addressed(ev: &Event, before: &[String], state: &State) -> Vec<String> {
     match ev.kind.as_str() {
-        "project.message" => model::audience(state, ev.project_id.as_deref().unwrap_or("")),
+        "project.message" => model::audience(state, ev.entity.id()),
         "item.watchers" | "project.watchers" => {
             let after = watchers_of(ev, state);
             let added = after.iter().filter(|w| !before.contains(w));
@@ -802,8 +801,7 @@ fn apply_with_envelope(state: &mut State, ev: &Event) -> std::result::Result<Val
     let before = watchers_of(ev, state);
     model::apply(state, ev)?;
     Ok(json!({
-        "id": ev.id, "ts": ev.ts, "type": ev.kind,
-        "project_id": ev.project_id, "item_id": ev.item_id,
+        "id": ev.id, "ts": ev.ts, "type": ev.kind, "entity": ev.entity,
         "actor": ev.actor, "watchers": addressed(ev, &before, state), "data": ev.data,
     }))
 }
@@ -826,9 +824,13 @@ fn append(
     kind: &str,
     data: Value,
 ) -> Result<()> {
-    let (project_id, item_id): (Option<String>, Option<String>) = match entity_type {
-        "project" => (Some(entity_id.to_string()), None),
-        _ => (None, Some(entity_id.to_string())),
+    let entity = match entity_type {
+        "project" => model::Entity::Project { id: entity_id.to_string() },
+        _ => model::Entity::Item { id: entity_id.to_string() },
+    };
+    let (project_id, item_id) = match &entity {
+        model::Entity::Project { id } => (Some(id.as_str()), None),
+        model::Entity::Item { id } => (None, Some(id.as_str())),
     };
     inner
         .db
@@ -841,8 +843,7 @@ fn append(
         id: inner.db.last_insert_rowid(),
         ts,
         actor: actor.into(),
-        project_id,
-        item_id,
+        entity,
         kind: kind.into(),
         data,
     };
@@ -920,12 +921,16 @@ fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<
     )?;
     let rows = stmt.query_map(params![since, limit], |r| {
         let data: String = r.get(6)?;
+        let entity = match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
+            (Some(id), _) => model::Entity::Project { id },
+            (None, Some(id)) => model::Entity::Item { id },
+            (None, None) => return Err(rusqlite::Error::InvalidColumnType(3, "entity".into(), rusqlite::types::Type::Null)),
+        };
         Ok(Event {
             id: r.get(0)?,
             ts: r.get(1)?,
             actor: r.get(2)?,
-            project_id: r.get(3)?,
-            item_id: r.get(4)?,
+            entity,
             kind: r.get(5)?,
             data: serde_json::from_str(&data).unwrap_or(Value::Null),
         })
