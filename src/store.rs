@@ -20,7 +20,7 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT NOT NULL,
-  actor TEXT NOT NULL,
+  actor TEXT NOT NULL CHECK (json_valid(actor)),
   project_id TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED,
   item_id TEXT REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED,
   type TEXT NOT NULL,
@@ -300,29 +300,27 @@ impl Store {
     // -------------------------------------------------------------- cards
 
     /// Add a card; on a full plate it joins the queue and comes on by itself (see `model::next_onto_plate`).
-    pub fn create_item(&self, body: &Value, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn create_item(&self, body: &Value, actor: &Actor) -> Result<Value> {
         let id = self.tx(|inner, ts| {
-            let data = model::validate_item_create(body, &inner.state, &actor)?;
+            let data = model::validate_item_create(body, &inner.state, actor)?;
             let id = new_item_id(&inner.state)?;
-            append(inner, ts(), &actor, &model::Entity::item(&id), "item.created", data)?;
+            append(inner, ts(), actor, &model::Entity::item(&id), "item.created", data)?;
             resurface(inner, ts)?;
             Ok(id)
         })?;
         Ok(json!({"item": self.get_item(&id)?}))
     }
 
-    pub fn patch_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn patch_item(&self, item_id: &str, body: &Value, actor: &Actor) -> Result<Value> {
         self.tx(|inner, ts| {
             let item = item(&inner.state, item_id)?.clone();
-            model::may_change_item(&item, &actor)?;
+            model::may_change_item(&item, actor)?;
             let fields = model::validate_item_patch(body, &item, &inner.state)?;
             if let Some(data) = fields.update_data() {
-                append(inner, ts(), &actor, &model::Entity::item(item_id), "item.updated", data)?;
+                append(inner, ts(), actor, &model::Entity::item(item_id), "item.updated", data)?;
             }
             if let Some(watchers) = fields.watchers.filter(|w| *w != item.watchers) {
-                append(inner, ts(), &actor, &model::Entity::item(item_id), "item.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), actor, &model::Entity::item(item_id), "item.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -341,29 +339,27 @@ impl Store {
     }
 
     /// A reply (by whoever asked or watches the card) brings it back onto the plate, or into the queue.
-    pub fn reply_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn reply_item(&self, item_id: &str, body: &Value, actor: &Actor) -> Result<Value> {
         self.tx(|inner, ts| {
             let it = item(&inner.state, item_id)?;
-            model::may_change_item(it, &actor)?;
+            model::may_change_item(it, actor)?;
             let data = model::validate_reply(body, it, &inner.state)?;
-            append(inner, ts(), &actor, &model::Entity::item(item_id), "item.replied", data)?;
+            append(inner, ts(), actor, &model::Entity::item(item_id), "item.replied", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
     }
 
-    pub fn cancel_item(&self, item_id: &str, body: &Value, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn cancel_item(&self, item_id: &str, body: &Value, actor: &Actor) -> Result<Value> {
         self.tx(|inner, ts| {
             let it = item(&inner.state, item_id)?;
             let mut body = body.clone();
             let not_mine = body.as_object_mut().and_then(|b| b.remove("not_mine")) == Some(Value::Bool(true));
             if !not_mine {
-                model::may_cancel_item(it, &actor)?;
+                model::may_cancel_item(it, actor)?;
             }
             let data = model::validate_cancel(&body, it)?;
-            append(inner, ts(), &actor, &model::Entity::item(item_id), "item.cancelled", data)?;
+            append(inner, ts(), actor, &model::Entity::item(item_id), "item.cancelled", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -438,27 +434,25 @@ impl Store {
 
     // -------------------------------------------------------------- projects
 
-    pub fn create_project(&self, body: &Value, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn create_project(&self, body: &Value, actor: &Actor) -> Result<Value> {
         let id = self.tx(|inner, ts| {
-            let (id, data) = model::validate_project_create(body, &inner.state, &actor)?;
-            append(inner, ts(), &actor, &model::Entity::project(&id), "project.created", data)?;
+            let (id, data) = model::validate_project_create(body, &inner.state, actor)?;
+            append(inner, ts(), actor, &model::Entity::project(&id), "project.created", data)?;
             Ok(id)
         })?;
         Ok(json!({"project": self.get_project(&id)?}))
     }
 
-    pub fn patch_project(&self, project_id: &str, body: &Value, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn patch_project(&self, project_id: &str, body: &Value, actor: &Actor) -> Result<Value> {
         self.tx(|inner, ts| {
             let project = live_project(&inner.state, project_id)?.clone();
-            model::may_change_project(&project, &actor)?;
+            model::may_change_project(&project, actor)?;
             let (name, watchers) = model::validate_project_patch(body)?;
             if let Some(name) = name.filter(|n| *n != project.name) {
-                append(inner, ts(), &actor, &model::Entity::project(project_id), "project.updated", json!({"name": name}))?;
+                append(inner, ts(), actor, &model::Entity::project(project_id), "project.updated", json!({"name": name}))?;
             }
             if let Some(watchers) = watchers.filter(|w| *w != project.watchers) {
-                append(inner, ts(), &actor, &model::Entity::project(project_id), "project.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), actor, &model::Entity::project(project_id), "project.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -480,25 +474,23 @@ impl Store {
     }
 
     /// Take a project off the plate, keeping everything about it.
-    pub fn archive_project(&self, project_id: &str, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn archive_project(&self, project_id: &str, actor: &Actor) -> Result<Value> {
         self.tx(|inner, ts| {
-            model::may_change_project(live_project(&inner.state, project_id)?, &actor)?;
+            model::may_change_project(live_project(&inner.state, project_id)?, actor)?;
             model::validate_project_archive(project_id, &inner.state)?;
-            append(inner, ts(), &actor, &model::Entity::project(project_id), "project.archived", json!({}))
+            append(inner, ts(), actor, &model::Entity::project(project_id), "project.archived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }
 
-    pub fn unarchive_project(&self, project_id: &str, actor: &str) -> Result<Value> {
-        let actor: Actor = actor.into();
+    pub fn unarchive_project(&self, project_id: &str, actor: &Actor) -> Result<Value> {
         self.tx(|inner, ts| {
             let project = any_project(&inner.state, project_id)?;
-            model::may_change_project(project, &actor)?;
+            model::may_change_project(project, actor)?;
             if project.archived_at.is_none() {
                 return Err(PlateError::conflict(format!("project '{project_id}' is not archived")));
             }
-            append(inner, ts(), &actor, &model::Entity::project(project_id), "project.unarchived", json!({}))
+            append(inner, ts(), actor, &model::Entity::project(project_id), "project.unarchived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }

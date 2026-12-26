@@ -37,14 +37,6 @@ impl Actor {
     pub fn is(&self, label: &str) -> bool {
         self.label() == Some(label)
     }
-    /// The label of an agent, else its kind, for defaulting a card's `from` or name in a message.
-    pub fn as_label(&self) -> String {
-        match self {
-            Actor::Agent { label } => label.clone(),
-            Actor::Person => "person".into(),
-            Actor::Daemon => "daemon".into(),
-        }
-    }
 }
 
 impl From<&str> for Actor {
@@ -782,8 +774,9 @@ pub fn validate_item_create(body: &Value, state: &State, actor: &Actor) -> Resul
     }
     let f = item_fields(body, state)?;
     let project = f.project.expect("checked above");
-    let from_ = f.from_.flatten().unwrap_or_else(|| actor.as_label());
-    let watchers = merge_labels(&[&[actor.as_label()], &f.watchers.unwrap_or_default()]);
+    let label = actor.label().ok_or_else(|| PlateError::invalid("only an agent can create a card"))?.to_string();
+    let from_ = f.from_.flatten().unwrap_or_else(|| label.clone());
+    let watchers = merge_labels(&[&[label], &f.watchers.unwrap_or_default()]);
     let data = json!({"task": f.task, "link": f.link.flatten(), "project": project, "from": from_, "watchers": watchers});
     Ok(queued_if_full(data, state))
 }
@@ -968,7 +961,8 @@ pub fn validate_project_create(body: &Value, state: &State, actor: &Actor) -> Re
         None => {}
     }
     let name = line(body.get("name"), "name", true, NAME_MAX)?.expect("required");
-    let watchers = merge_labels(&[&[actor.as_label()], &watchers(body.get("watchers"))?]);
+    let label = actor.label().ok_or_else(|| PlateError::invalid("only an agent can create a project"))?.to_string();
+    let watchers = merge_labels(&[&[label], &watchers(body.get("watchers"))?]);
     Ok((id, json!({"name": name, "watchers": watchers})))
 }
 

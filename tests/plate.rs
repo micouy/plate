@@ -6,6 +6,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
 use plate::model::{self, Actor, ErrorKind, PlateError, CHART_POINTS, OPEN_MAX};
+
+fn ac(label: &str) -> Actor {
+    Actor::Agent { label: label.to_string() }
+}
 use plate::server::{router, App};
 use plate::store::Store;
 use serde_json::{json, Value};
@@ -60,7 +64,7 @@ impl Case {
     fn project_with(&self, id: &str, extra: Value, actor: &str) -> Value {
         let mut body = json!({"id": id, "name": format!("Project {id}")});
         merge(&mut body, extra);
-        self.store.create_project(&body, actor).unwrap()["project"].clone()
+        self.store.create_project(&body, &ac(actor)).unwrap()["project"].clone()
     }
 
     fn project(&self) -> Value {
@@ -70,7 +74,7 @@ impl Case {
     fn try_card(&self, task: &str, project: &str, extra: Value, actor: &str) -> Result<Value, PlateError> {
         let mut body = json!({"task": task, "project": project});
         merge(&mut body, extra);
-        Ok(self.store.create_item(&body, actor)?["item"].clone())
+        Ok(self.store.create_item(&body, &ac(actor))?["item"].clone())
     }
 
     fn card_in(&self, task: &str, project: &str) -> Value {
@@ -117,7 +121,7 @@ fn replay_matches_live_state_and_survives_restart() {
     let b = c.card("Other.");
     c.clock.advance(5);
     c.store.send_back_item(&id(&b), &json!({"response": "ok"})).unwrap();
-    c.store.patch_project("ci", &json!({"name": "Renamed"}), "agent").unwrap();
+    c.store.patch_project("ci", &json!({"name": "Renamed"}), &ac("agent")).unwrap();
     let live = c.store.state();
     assert_eq!(model::replay(&c.store.read_events()).unwrap(), live);
     c.reopen();
@@ -141,7 +145,7 @@ fn events_reference_their_entity_with_a_foreign_key() {
     conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     let insert = |project: Option<&str>, item: Option<&str>| {
         conn.execute(
-            "INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES ('t','a',?1,?2,'item.updated','{}')",
+            r#"INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES ('t','{"type":"agent","label":"a"}',?1,?2,'item.updated','{}')"#,
             rusqlite::params![project, item],
         )
     };
@@ -192,7 +196,7 @@ fn card_rules() {
         (json!({"task": "ok", "project": "ci", "link": {"url": "ftp://a"}}), "http"),
     ];
     for (body, msg) in bad {
-        let e = c.store.create_item(&body, "a").unwrap_err();
+        let e = c.store.create_item(&body, &ac("a")).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Invalid, "{body}");
         assert!(e.message.contains(msg), "{} does not mention {msg}", e.message);
     }
@@ -206,18 +210,18 @@ fn send_back_and_cancel_close_once() {
     let (a, b) = (id(&c.card("a")), id(&c.card("b")));
     c.store.send_back_item(&a, &json!({"response": "ok"})).unwrap();
     assert_eq!(kind(c.store.send_back_item(&a, &json!({"response": "ok"}))), ErrorKind::Conflict);
-    assert_eq!(kind(c.store.cancel_item(&a, &json!({}), "helper")), ErrorKind::Conflict);
+    assert_eq!(kind(c.store.cancel_item(&a, &json!({}), &ac("helper"))), ErrorKind::Conflict);
     assert_eq!(kind(c.store.send_back_item(&b, &json!({"note": "x"}))), ErrorKind::Invalid);
     assert_eq!(kind(c.store.send_back_item(&b, &json!({"response": "x".repeat(2001)}))), ErrorKind::Invalid);
     for empty in [json!({}), json!({"response": "   "})] {
         assert_eq!(kind(c.store.send_back_item(&b, &empty)), ErrorKind::Invalid);
     }
-    let cancelled = c.store.cancel_item(&b, &json!({"reason": "not needed"}), "helper").unwrap()["item"].clone();
+    let cancelled = c.store.cancel_item(&b, &json!({"reason": "not needed"}), &ac("helper")).unwrap()["item"].clone();
     assert_eq!(
         (&cancelled["state"], &cancelled["cancel_reason"], &cancelled["closed_by"]),
         (&json!("cancelled"), &json!("not needed"), &json!({"type":"agent","label":"helper"}))
     );
-    assert_eq!(kind(c.store.patch_item(&b, &json!({"task": "new"}), "helper")), ErrorKind::Conflict);
+    assert_eq!(kind(c.store.patch_item(&b, &json!({"task": "new"}), &ac("helper"))), ErrorKind::Conflict);
     assert_eq!(kind(c.store.send_back_item("p-0000", &json!({"response": "ok"}))), ErrorKind::NotFound);
 }
 
@@ -228,7 +232,7 @@ fn edit_and_move() {
     c.project_with("other", json!({}), "agent");
     let a = c.card("Do a thing.");
     let body = json!({"task": "New text.", "project": "other", "link": null});
-    let it = c.store.patch_item(&id(&a), &body, "helper").unwrap()["item"].clone();
+    let it = c.store.patch_item(&id(&a), &body, &ac("helper")).unwrap()["item"].clone();
     assert_eq!((&it["task"], &it["project"]), (&json!("New text."), &json!("other")));
 }
 
@@ -241,15 +245,15 @@ fn the_link_can_be_corrected_after_a_send_back() {
     c.store.send_back_item(&a, &json!({"response": "done"})).unwrap();
 
     // when its link changes, then it is kept and the rest of the card does not
-    let it = c.store.patch_item(&a, &json!({"link": {"label": "Doc", "url": "https://example.com/b"}}), "helper").unwrap()["item"].clone();
+    let it = c.store.patch_item(&a, &json!({"link": {"label": "Doc", "url": "https://example.com/b"}}), &ac("helper")).unwrap()["item"].clone();
     assert_eq!(it["link"]["url"], json!("https://example.com/b"));
     assert_eq!(it["state"], json!("sent_back"));
-    assert_eq!(kind(c.store.patch_item(&a, &json!({"task": "new"}), "helper")), ErrorKind::Conflict);
+    assert_eq!(kind(c.store.patch_item(&a, &json!({"task": "new"}), &ac("helper"))), ErrorKind::Conflict);
 
     // and a cancelled card's link stays frozen
     let b = id(&c.card("b"));
-    c.store.cancel_item(&b, &json!({}), "helper").unwrap();
-    assert_eq!(kind(c.store.patch_item(&b, &json!({"link": null}), "helper")), ErrorKind::Conflict);
+    c.store.cancel_item(&b, &json!({}), &ac("helper")).unwrap();
+    assert_eq!(kind(c.store.patch_item(&b, &json!({"link": null}), &ac("helper"))), ErrorKind::Conflict);
 }
 
 // ------------------------------------------------------------------ conversation
@@ -263,7 +267,7 @@ fn reply_brings_the_same_card_back_with_its_thread() {
     c.store.send_back_item(&a, &json!({"response": "b, if it is cheap"})).unwrap();
     c.clock.advance(5);
     let reply = "It is. Merge it now or after the freeze?";
-    let it = c.store.reply_item(&a, &json!({"text": reply}), "helper").unwrap()["item"].clone();
+    let it = c.store.reply_item(&a, &json!({"text": reply}), &ac("helper")).unwrap()["item"].clone();
     assert_eq!((&it["state"], &it["closed_at"], &it["task"]), (&json!("open"), &Value::Null, &json!("Pick a or b.")));
     let who = |v: &Value| -> String {
         match v["type"].as_str() {
@@ -298,19 +302,19 @@ fn reply_rules() {
     let c = Case::new();
     c.project();
     let a = id(&c.card("a"));
-    assert_eq!(kind(c.store.reply_item(&a, &json!({"text": "more"}), "helper")), ErrorKind::Conflict);
+    assert_eq!(kind(c.store.reply_item(&a, &json!({"text": "more"}), &ac("helper"))), ErrorKind::Conflict);
     c.store.send_back_item(&a, &json!({"response": "ok"})).unwrap();
     for body in [json!({}), json!({"text": "x".repeat(241)}), json!({"text": "ok", "link": null})] {
-        assert_eq!(kind(c.store.reply_item(&a, &body, "helper")), ErrorKind::Invalid);
+        assert_eq!(kind(c.store.reply_item(&a, &body, &ac("helper"))), ErrorKind::Invalid);
     }
     let b = id(&c.card("b"));
-    c.store.cancel_item(&b, &json!({}), "helper").unwrap();
-    assert_eq!(kind(c.store.reply_item(&b, &json!({"text": "more"}), "helper")), ErrorKind::Conflict);
+    c.store.cancel_item(&b, &json!({}), &ac("helper")).unwrap();
+    assert_eq!(kind(c.store.reply_item(&b, &json!({"text": "more"}), &ac("helper"))), ErrorKind::Conflict);
     for n in 0..OPEN_MAX {
         c.card(&format!("t{n}"));
     }
     // a reply on a full plate waits in line, like a new card
-    let it = c.store.reply_item(&a, &json!({"text": "more"}), "helper").unwrap()["item"].clone();
+    let it = c.store.reply_item(&a, &json!({"text": "more"}), &ac("helper")).unwrap()["item"].clone();
     assert_eq!(it["state"], "queued");
 }
 
@@ -319,25 +323,25 @@ fn a_card_is_changed_only_by_whoever_asked_or_watches_it() {
     let c = Case::new();
     c.project(); // created by agent
     let a = id(&c.try_card("a", "ci", json!({"watchers": ["peer"]}), "helper").unwrap());
-    let forbidden = c.store.cancel_item(&a, &json!({}), "stranger").unwrap_err();
+    let forbidden = c.store.cancel_item(&a, &json!({}), &ac("stranger")).unwrap_err();
     assert_eq!(forbidden.kind, ErrorKind::Forbidden);
     assert!(forbidden.message.contains("added by helper") && forbidden.message.contains("--not-mine"), "{}", forbidden.message);
-    assert_eq!(kind(c.store.patch_item(&a, &json!({"task": "b"}), "stranger")), ErrorKind::Forbidden);
-    assert_eq!(kind(c.store.patch_item(&a, &json!({"watchers": ["stranger"]}), "stranger")), ErrorKind::Forbidden);
-    c.store.patch_item(&a, &json!({"task": "b"}), "peer").unwrap(); // a watcher may
+    assert_eq!(kind(c.store.patch_item(&a, &json!({"task": "b"}), &ac("stranger"))), ErrorKind::Forbidden);
+    assert_eq!(kind(c.store.patch_item(&a, &json!({"watchers": ["stranger"]}), &ac("stranger"))), ErrorKind::Forbidden);
+    c.store.patch_item(&a, &json!({"task": "b"}), &ac("peer")).unwrap(); // a watcher may
     c.store.send_back_item(&a, &json!({"response": "ok"})).unwrap();
-    assert_eq!(kind(c.store.reply_item(&a, &json!({"text": "more"}), "stranger")), ErrorKind::Forbidden);
+    assert_eq!(kind(c.store.reply_item(&a, &json!({"text": "more"}), &ac("stranger"))), ErrorKind::Forbidden);
     // a reply wakes the others once: no watcher change rides along
-    c.store.reply_item(&a, &json!({"text": "more"}), "peer").unwrap();
+    c.store.reply_item(&a, &json!({"text": "more"}), &ac("peer")).unwrap();
     assert_eq!(types_of(&c, &a), ["item.created", "item.updated", "item.sent_back", "item.replied"]);
     // anyone may withdraw a card whose agent is gone, by saying it isn't theirs
-    c.store.cancel_item(&a, &json!({"not_mine": true, "reason": "its agent is gone"}), "stranger").unwrap();
-    assert_eq!(c.store.get_item(&a).unwrap()["state"], "cancelled");
+    c.store.cancel_item(&a, &json!({"not_mine": true, "reason": "its agent is gone"}), &ac("stranger")).unwrap();
+    assert_eq!(c.store.get_item(&a).unwrap()["state"], json!("cancelled"));
     // a project, only by whoever created or watches it
-    assert_eq!(kind(c.store.patch_project("ci", &json!({"name": "X"}), "helper")), ErrorKind::Forbidden);
-    assert_eq!(kind(c.store.archive_project("ci", "helper")), ErrorKind::Forbidden);
-    c.store.patch_project("ci", &json!({"watchers": ["agent", "helper"]}), "agent").unwrap();
-    c.store.patch_project("ci", &json!({"name": "X"}), "helper").unwrap();
+    assert_eq!(kind(c.store.patch_project("ci", &json!({"name": "X"}), &ac("helper"))), ErrorKind::Forbidden);
+    assert_eq!(kind(c.store.archive_project("ci", &ac("helper"))), ErrorKind::Forbidden);
+    c.store.patch_project("ci", &json!({"watchers": ["agent", "helper"]}), &ac("agent")).unwrap();
+    c.store.patch_project("ci", &json!({"name": "X"}), &ac("helper")).unwrap();
 }
 
 #[test]
@@ -349,7 +353,7 @@ fn a_reply_waits_behind_older_cards() {
     let b = id(&c.card("second"));
     c.store.send_back_item(&a, &json!({"response": "ok"})).unwrap();
     c.clock.advance(1);
-    c.store.reply_item(&a, &json!({"text": "and?"}), "helper").unwrap();
+    c.store.reply_item(&a, &json!({"text": "and?"}), &ac("helper")).unwrap();
     let cards: Vec<String> = c.store.plate()["projects"][0]["cards"].as_array().unwrap().iter().map(id).collect();
     assert_eq!(cards, vec![b, a]);
 }
@@ -359,13 +363,13 @@ fn a_reply_waits_behind_older_cards() {
 #[test]
 fn a_project_is_only_a_name() {
     let c = Case::new();
-    let w = c.store.create_project(&json!({"id": "ci", "name": "Move CI"}), "agent").unwrap()["project"].clone();
+    let w = c.store.create_project(&json!({"id": "ci", "name": "Move CI"}), &ac("agent")).unwrap()["project"].clone();
     assert_eq!(keys(&w), sorted(vec!["cards", "id", "name", "watchers", "created_at", "updated_at", "created_by", "messages", "open_items"]));
     for body in [json!({"id": "x", "name": "X", "phase": "plan"}), json!({"id": "Bad Id", "name": "X"}), json!({"id": "y"})] {
-        assert_eq!(kind(c.store.create_project(&body, "a")), ErrorKind::Invalid);
+        assert_eq!(kind(c.store.create_project(&body, &ac("a"))), ErrorKind::Invalid);
     }
-    assert_eq!(kind(c.store.create_project(&json!({"id": "ci", "name": "Again"}), "a")), ErrorKind::Conflict);
-    assert_eq!(kind(c.store.patch_project("ci", &json!({"owner": "x"}), "agent")), ErrorKind::Invalid);
+    assert_eq!(kind(c.store.create_project(&json!({"id": "ci", "name": "Again"}), &ac("a"))), ErrorKind::Conflict);
+    assert_eq!(kind(c.store.patch_project("ci", &json!({"owner": "x"}), &ac("agent"))), ErrorKind::Invalid);
 }
 
 #[test]
@@ -382,9 +386,9 @@ fn archive_keeps_everything_and_the_id() {
     let mut c = Case::new();
     c.project_with("ci", json!({"watchers": ["lead"]}), "agent");
     let card = id(&c.card("a"));
-    assert_eq!(kind(c.store.archive_project("ci", "agent")), ErrorKind::Conflict);
+    assert_eq!(kind(c.store.archive_project("ci", &ac("agent"))), ErrorKind::Conflict);
     c.store.send_back_item(&card, &json!({"response": "go with B"})).unwrap();
-    c.store.archive_project("ci", "agent").unwrap();
+    c.store.archive_project("ci", &ac("agent")).unwrap();
     let last = c.store.envelopes().last().unwrap().clone();
     assert_eq!(last["type"], "project.archived");
     assert!(last["watchers"].as_array().unwrap().contains(&json!("lead")));
@@ -396,19 +400,19 @@ fn archive_keeps_everything_and_the_id() {
     assert_eq!(shown["cards"][0]["response"], "go with B");
     assert_eq!(c.store.list_projects(true).iter().map(id).collect::<Vec<_>>(), vec!["ci"]);
     // an archived project takes nothing new, and its id stays taken
-    assert_eq!(kind(c.store.archive_project("ci", "agent")), ErrorKind::NotFound);
+    assert_eq!(kind(c.store.archive_project("ci", &ac("agent"))), ErrorKind::NotFound);
     assert_eq!(kind(c.try_card("a", "ci", json!({}), "helper")), ErrorKind::Invalid);
-    assert_eq!(kind(c.store.reply_item(&card, &json!({"text": "more?"}), "helper")), ErrorKind::Conflict);
-    let again = c.store.create_project(&json!({"id": "ci", "name": "Again"}), "agent").unwrap_err();
+    assert_eq!(kind(c.store.reply_item(&card, &json!({"text": "more?"}), &ac("helper"))), ErrorKind::Conflict);
+    let again = c.store.create_project(&json!({"id": "ci", "name": "Again"}), &ac("agent")).unwrap_err();
     assert!(again.message.contains("unarchive"), "{}", again.message);
     c.reopen();
     assert!(c.store.list_projects(false).is_empty());
-    c.store.unarchive_project("ci", "agent").unwrap();
-    assert_eq!(kind(c.store.unarchive_project("ci", "agent")), ErrorKind::Conflict);
+    c.store.unarchive_project("ci", &ac("agent")).unwrap();
+    assert_eq!(kind(c.store.unarchive_project("ci", &ac("agent"))), ErrorKind::Conflict);
     let back = c.store.get_project("ci").unwrap();
     assert_eq!((back["name"].as_str(), back["archived_at"].is_null()), (Some("Project ci"), true));
     assert_eq!(c.store.list_projects(false).iter().map(id).collect::<Vec<_>>(), vec!["ci"]);
-    c.store.reply_item(&card, &json!({"text": "more?"}), "helper").unwrap();
+    c.store.reply_item(&card, &json!({"text": "more?"}), &ac("helper")).unwrap();
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
@@ -493,14 +497,14 @@ fn at_most_seven_open_cards_and_the_rest_wait_in_line() {
     assert_eq!(p["queued"].as_array().unwrap().iter().map(id).collect::<Vec<_>>(), vec![id(&eighth), ninth.clone()]);
     assert_eq!(kind(c.store.send_back_item(&id(&eighth), &json!({"response": "x"}))), ErrorKind::Conflict);
     // a slot frees: the first in line comes on, by the daemon
-    c.store.cancel_item(&cards[0], &json!({}), "helper").unwrap();
-    assert_eq!(c.store.get_item(&id(&eighth)).unwrap()["state"], "open");
-    assert_eq!(c.store.get_item(&ninth).unwrap()["state"], "queued");
+    c.store.cancel_item(&cards[0], &json!({}), &ac("helper")).unwrap();
+    assert_eq!(c.store.get_item(&id(&eighth)).unwrap()["state"], json!("open"));
+    assert_eq!(c.store.get_item(&ninth).unwrap()["state"], json!("queued"));
     let env = c.store.envelopes().last().unwrap().clone();
     assert_eq!((&env["type"], &env["entity"]["item_id"], &env["actor"]), (&json!("item.resurfaced"), &eighth["id"], &json!({"type":"daemon"})));
     // a queued card can be withdrawn or edited while it waits
-    c.store.patch_item(&ninth, &json!({"task": "reworded"}), "helper").unwrap();
-    c.store.cancel_item(&ninth, &json!({}), "helper").unwrap();
+    c.store.patch_item(&ninth, &json!({"task": "reworded"}), &ac("helper")).unwrap();
+    c.store.cancel_item(&ninth, &json!({}), &ac("helper")).unwrap();
     assert_eq!(c.store.plate()["queued"], json!([]));
 }
 
@@ -516,7 +520,7 @@ fn a_freed_slot_goes_to_due_reminders_first_then_the_queue_in_arrival_order() {
     let early = id(&c.card("queued first"));
     c.clock.advance(1);
     let late = id(&c.card("queued second"));
-    assert_eq!(c.store.get_item(&early).unwrap()["state"], "queued");
+    assert_eq!(c.store.get_item(&early).unwrap()["state"], json!("queued"));
 
     c.clock.advance(90); // both reminders due; the plate is full
     c.store.resurface_due();
@@ -549,7 +553,7 @@ fn grouping_order_and_closed_cards_hidden() {
     c.store.send_back_item(&gone, &json!({"response": "ok"})).unwrap();
     c.clock.advance(1);
     let x = id(&c.card_in("x", "idle-new"));
-    c.store.cancel_item(&x, &json!({}), "helper").unwrap();
+    c.store.cancel_item(&x, &json!({}), &ac("helper")).unwrap();
     let p = c.store.plate();
     let order: Vec<String> = p["projects"].as_array().unwrap().iter().map(id).collect();
     assert_eq!(order, vec!["b", "a", "idle-new", "idle-old"]);
@@ -609,9 +613,9 @@ fn watcher_patch_replaces_with_its_own_event() {
     c.project();
     let it = id(&c.card("a"));
     let n = c.store.last_event_id();
-    c.store.patch_item(&it, &json!({"watchers": ["z"]}), "helper").unwrap();
-    c.store.patch_item(&it, &json!({"watchers": ["z"]}), "helper").unwrap(); // unchanged: no event
-    c.store.patch_project("ci", &json!({"watchers": ["y"], "name": "Project ci"}), "agent").unwrap(); // same name: no update
+    c.store.patch_item(&it, &json!({"watchers": ["z"]}), &ac("helper")).unwrap();
+    c.store.patch_item(&it, &json!({"watchers": ["z"]}), &ac("helper")).unwrap(); // unchanged: no event
+    c.store.patch_project("ci", &json!({"watchers": ["y"], "name": "Project ci"}), &ac("agent")).unwrap(); // same name: no update
     let types: Vec<String> =
         c.store.events(n, 200)["events"].as_array().unwrap().iter().map(|e| e["type"].as_str().unwrap().into()).collect();
     assert_eq!(types, vec!["item.watchers", "project.watchers"]);
@@ -622,7 +626,7 @@ fn envelopes_carry_watchers_after_the_event() {
     let c = Case::new();
     c.project();
     let it = id(&c.card("a"));
-    c.store.patch_item(&it, &json!({"watchers": ["only"]}), "helper").unwrap();
+    c.store.patch_item(&it, &json!({"watchers": ["only"]}), &ac("helper")).unwrap();
     let envs = c.store.envelopes();
     // a change of watchers is for the labels it added or removed only
     assert_eq!(envs[envs.len() - 1]["watchers"], json!(["only", "helper"]));
@@ -1080,9 +1084,9 @@ fn stream_server() -> Server {
 }
 
 fn seed(s: &Server) -> (String, String) {
-    s.store.create_project(&json!({"id": "w", "name": "W", "watchers": ["o"]}), "a").unwrap();
-    let a = s.store.create_item(&json!({"task": "one", "project": "w"}), "a").unwrap();
-    let b = s.store.create_item(&json!({"task": "two", "project": "w"}), "b").unwrap();
+    s.store.create_project(&json!({"id": "w", "name": "W", "watchers": ["o"]}), &ac("a")).unwrap();
+    let a = s.store.create_item(&json!({"task": "one", "project": "w"}), &ac("a")).unwrap();
+    let b = s.store.create_item(&json!({"task": "two", "project": "w"}), &ac("b")).unwrap();
     (id(&a["item"]), id(&b["item"]))
 }
 
@@ -1126,7 +1130,7 @@ fn stream_without_since_only_new_events() {
     seed(&s);
     let mut c = Sse::open(s.port, "/api/stream", &[]);
     c.wait_for_ping(); // the subscriber is attached
-    let it = s.store.create_item(&json!({"task": "new", "project": "w"}), "z").unwrap();
+    let it = s.store.create_item(&json!({"task": "new", "project": "w"}), &ac("z")).unwrap();
     let e = c.events(1).remove(0);
     assert_eq!((&e["type"], &e["entity"]["item_id"], &e["actor"]), (&json!("item.created"), &it["item"]["id"], &json!({"type":"agent","label":"z"})));
 }
@@ -1148,7 +1152,7 @@ fn stream_live_push_to_two_subscribers() {
     }
     // the HTTP API path pushes too
     assert_eq!(s.call("POST", &format!("/api/items/{a}/cancel"), Some(json!({})), &[("X-Plate-Actor", "a")]).0, 409); // already sent back
-    let b = id(&s.store.create_item(&json!({"task": "three", "project": "w"}), "a").unwrap()["item"]);
+    let b = id(&s.store.create_item(&json!({"task": "three", "project": "w"}), &ac("a")).unwrap()["item"]);
     assert_eq!(s.call("POST", &format!("/api/items/{b}/send-back"), Some(json!({"response": "ok"})), &[]).0, 200);
     for c in [&mut c1, &mut c2] {
         let types: Vec<Value> = c.events(2).iter().map(|e| e["type"].clone()).collect();
@@ -1183,7 +1187,7 @@ fn stream_subscriber_disconnect_does_not_break_others() {
     let mut c = Sse::open(s.port, "/api/stream", &[]);
     c.wait_for_ping();
     for n in 0..3 {
-        s.store.create_item(&json!({"task": format!("n{n}"), "project": "w"}), "z").unwrap();
+        s.store.create_item(&json!({"task": format!("n{n}"), "project": "w"}), &ac("z")).unwrap();
     }
     assert_eq!(c.events(3).len(), 3);
 }
@@ -1266,7 +1270,7 @@ fn a_message_goes_to_everyone_on_the_project() {
 #[test]
 fn a_labelled_stream_listens_resumes_and_tells_the_ui() {
     let s = stream_server();
-    s.store.create_project(&json!({"id": "w", "name": "W"}), "agent").unwrap();
+    s.store.create_project(&json!({"id": "w", "name": "W"}), &ac("agent")).unwrap();
     let listening = |s: &Server| s.call("GET", "/api/plate", None, &[]).1["projects"][0]["listening"].clone();
     let mut ui = Sse::open(s.port, "/api/stream", &[]);
 
@@ -1293,8 +1297,8 @@ fn a_labelled_stream_listens_resumes_and_tells_the_ui() {
 fn the_lock_counts_only_time_a_page_was_open_and_the_machine_awake() {
     let c = Case::new();
     let store = Arc::new(Case::open(&c.path, &c.clock));
-    store.create_project(&json!({"id": "ci", "name": "CI"}), "agent").unwrap();
-    store.create_item(&json!({"task": "Approve the rollout", "project": "ci"}), "agent").unwrap();
+    store.create_project(&json!({"id": "ci", "name": "CI"}), &ac("agent")).unwrap();
+    store.create_item(&json!({"task": "Approve the rollout", "project": "ci"}), &ac("agent")).unwrap();
     let attended = |s: &Store| s.plate()["projects"][0]["cards"][0]["attended_secs"].as_i64().unwrap();
 
     c.clock.run(&store, 90); // no page open
@@ -1330,8 +1334,8 @@ fn the_lock_leaves_out_time_the_display_was_off() {
     let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let screen = on.clone();
     let store = Arc::new(Case::open(&c.path, &c.clock).with_screen(Arc::new(move || screen.load(std::sync::atomic::Ordering::SeqCst))));
-    store.create_project(&json!({"id": "ci", "name": "CI"}), "agent").unwrap();
-    store.create_item(&json!({"task": "Approve the rollout", "project": "ci"}), "agent").unwrap();
+    store.create_project(&json!({"id": "ci", "name": "CI"}), &ac("agent")).unwrap();
+    store.create_item(&json!({"task": "Approve the rollout", "project": "ci"}), &ac("agent")).unwrap();
     let attended = |s: &Store| s.plate()["projects"][0]["cards"][0]["attended_secs"].as_i64().unwrap();
     let _page = store.page_open();
     c.clock.run(&store, 30);
@@ -1394,13 +1398,13 @@ fn deferred_cards_leave_room_and_take_it_first_when_due() {
 
     c.clock.advance(90); // both due, no room: they wait in the daemon
     c.store.resurface_due();
-    assert_eq!(c.store.get_item(&cards[1]).unwrap()["state"], "deferred");
+    assert_eq!(c.store.get_item(&cards[1]).unwrap()["state"], json!("deferred"));
     c.store.send_back_item(&five, &json!({"response": "ok"})).unwrap();
     // the longest overdue came back in the same step, before any agent could add a card
-    assert_eq!(c.store.get_item(&cards[1]).unwrap()["state"], "open");
-    assert_eq!(c.store.get_item(&cards[0]).unwrap()["state"], "deferred");
-    c.store.cancel_item(&six, &json!({}), "helper").unwrap();
-    assert_eq!(c.store.get_item(&cards[0]).unwrap()["state"], "open");
+    assert_eq!(c.store.get_item(&cards[1]).unwrap()["state"], json!("open"));
+    assert_eq!(c.store.get_item(&cards[0]).unwrap()["state"], json!("deferred"));
+    c.store.cancel_item(&six, &json!({}), &ac("helper")).unwrap();
+    assert_eq!(c.store.get_item(&cards[0]).unwrap()["state"], json!("open"));
 }
 
 #[test]
@@ -1416,16 +1420,16 @@ fn defer_rules() {
     c.store.defer_item(&a, &json!({"when": "1h"})).unwrap();
     assert_eq!(kind(c.store.defer_item(&a, &json!({"when": "3 days"}))), ErrorKind::Conflict); // already deferred
     assert_eq!(c.store.get_item(&a).unwrap()["deferred_until"], "2026-11-23T10:00:00.000Z");
-    c.store.patch_item(&a, &json!({"task": "a, reworded"}), "helper").unwrap();
-    assert_eq!(kind(c.store.archive_project("ci", "agent")), ErrorKind::Conflict);
-    c.store.cancel_item(&a, &json!({"reason": "done another way"}), "helper").unwrap();
+    c.store.patch_item(&a, &json!({"task": "a, reworded"}), &ac("helper")).unwrap();
+    assert_eq!(kind(c.store.archive_project("ci", &ac("agent"))), ErrorKind::Conflict);
+    c.store.cancel_item(&a, &json!({"reason": "done another way"}), &ac("helper")).unwrap();
     assert_eq!(kind(c.store.defer_item(&a, &json!({"when": "1h"}))), ErrorKind::Conflict);
     c.clock.advance(120);
     c.store.resurface_due();
-    assert_eq!(c.store.get_item(&a).unwrap()["state"], "cancelled");
+    assert_eq!(c.store.get_item(&a).unwrap()["state"], json!("cancelled"));
     assert_eq!(c.store.envelopes().last().unwrap()["data"], json!({"reason": "done another way"}));
     let b = id(&c.card("b"));
-    c.store.cancel_item(&b, &json!({}), "helper").unwrap();
+    c.store.cancel_item(&b, &json!({}), &ac("helper")).unwrap();
     assert_eq!(c.store.envelopes().last().unwrap()["data"], json!({}), "no reason: no null in the log");
 }
 
