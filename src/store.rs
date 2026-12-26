@@ -304,7 +304,7 @@ impl Store {
         let id = self.tx(|inner, ts| {
             let data = model::validate_item_create(body, &inner.state, actor)?;
             let id = new_item_id(&inner.state)?;
-            append(inner, ts(), actor, "item", &id, "item.created", data)?;
+            append(inner, ts(), actor, &model::Entity::item(&id), "item.created", data)?;
             resurface(inner, ts)?;
             Ok(id)
         })?;
@@ -317,10 +317,10 @@ impl Store {
             model::may_change_item(&item, actor)?;
             let fields = model::validate_item_patch(body, &item, &inner.state)?;
             if let Some(data) = fields.update_data() {
-                append(inner, ts(), actor, "item", item_id, "item.updated", data)?;
+                append(inner, ts(), actor, &model::Entity::item(item_id), "item.updated", data)?;
             }
             if let Some(watchers) = fields.watchers.filter(|w| *w != item.watchers) {
-                append(inner, ts(), actor, "item", item_id, "item.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), actor, &model::Entity::item(item_id), "item.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -332,7 +332,7 @@ impl Store {
         self.tx(|inner, ts| {
             let data = model::validate_send_back(body, item(&inner.state, item_id)?)?;
             check_images(&inner.db, &data)?;
-            append(inner, ts(), PERSON, "item", item_id, "item.sent_back", data)?;
+            append(inner, ts(), PERSON, &model::Entity::item(item_id), "item.sent_back", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -344,7 +344,7 @@ impl Store {
             let it = item(&inner.state, item_id)?;
             model::may_change_item(it, actor)?;
             let data = model::validate_reply(body, it, &inner.state)?;
-            append(inner, ts(), actor, "item", item_id, "item.replied", data)?;
+            append(inner, ts(), actor, &model::Entity::item(item_id), "item.replied", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -359,7 +359,7 @@ impl Store {
                 model::may_cancel_item(it, actor)?;
             }
             let data = model::validate_cancel(&body, it)?;
-            append(inner, ts(), actor, "item", item_id, "item.cancelled", data)?;
+            append(inner, ts(), actor, &model::Entity::item(item_id), "item.cancelled", data)?;
             resurface(inner, ts)
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -370,7 +370,7 @@ impl Store {
         let now = (self.clock)().with_timezone(&chrono::Local);
         self.tx(|inner, ts| {
             let data = model::validate_defer(body, item(&inner.state, item_id)?, &now)?;
-            append(inner, ts(), PERSON, "item", item_id, "item.deferred", data)?;
+            append(inner, ts(), PERSON, &model::Entity::item(item_id), "item.deferred", data)?;
             resurface(inner, ts) // "defer now", or room for a card that was due
         })?;
         Ok(json!({"item": self.get_item(item_id)?}))
@@ -437,7 +437,7 @@ impl Store {
     pub fn create_project(&self, body: &Value, actor: &str) -> Result<Value> {
         let id = self.tx(|inner, ts| {
             let (id, data) = model::validate_project_create(body, &inner.state, actor)?;
-            append(inner, ts(), actor, "project", &id, "project.created", data)?;
+            append(inner, ts(), actor, &model::Entity::project(&id), "project.created", data)?;
             Ok(id)
         })?;
         Ok(json!({"project": self.get_project(&id)?}))
@@ -449,10 +449,10 @@ impl Store {
             model::may_change_project(&project, actor)?;
             let (name, watchers) = model::validate_project_patch(body)?;
             if let Some(name) = name.filter(|n| *n != project.name) {
-                append(inner, ts(), actor, "project", project_id, "project.updated", json!({"name": name}))?;
+                append(inner, ts(), actor, &model::Entity::project(project_id), "project.updated", json!({"name": name}))?;
             }
             if let Some(watchers) = watchers.filter(|w| *w != project.watchers) {
-                append(inner, ts(), actor, "project", project_id, "project.watchers", json!({"watchers": watchers}))?;
+                append(inner, ts(), actor, &model::Entity::project(project_id), "project.watchers", json!({"watchers": watchers}))?;
             }
             Ok(())
         })?;
@@ -465,7 +465,7 @@ impl Store {
             live_project(&inner.state, project_id)?;
             let data = model::validate_project_message(body)?;
             check_images(&inner.db, &data)?;
-            append(inner, ts(), PERSON, "project", project_id, "project.message", data)?;
+            append(inner, ts(), PERSON, &model::Entity::project(project_id), "project.message", data)?;
             Ok(inner.db.last_insert_rowid())
         })?;
         let state = self.inner().state.clone();
@@ -478,7 +478,7 @@ impl Store {
         self.tx(|inner, ts| {
             model::may_change_project(live_project(&inner.state, project_id)?, actor)?;
             model::validate_project_archive(project_id, &inner.state)?;
-            append(inner, ts(), actor, "project", project_id, "project.archived", json!({}))
+            append(inner, ts(), actor, &model::Entity::project(project_id), "project.archived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }
@@ -490,7 +490,7 @@ impl Store {
             if project.archived_at.is_none() {
                 return Err(PlateError::conflict(format!("project '{project_id}' is not archived")));
             }
-            append(inner, ts(), actor, "project", project_id, "project.unarchived", json!({}))
+            append(inner, ts(), actor, &model::Entity::project(project_id), "project.unarchived", json!({}))
         })?;
         Ok(json!({"project": self.get_project(project_id)?}))
     }
@@ -819,16 +819,11 @@ fn append(
     inner: &mut Inner,
     ts: String,
     actor: &str,
-    entity_type: &str,
-    entity_id: &str,
+    entity: &model::Entity,
     kind: &str,
     data: Value,
 ) -> Result<()> {
-    let entity = match entity_type {
-        "project" => model::Entity::Project { project_id: entity_id.to_string() },
-        _ => model::Entity::Item { item_id: entity_id.to_string() },
-    };
-    let (project_id, item_id) = match &entity {
+    let (project_id, item_id) = match entity {
         model::Entity::Project { project_id } => (Some(project_id.as_str()), None),
         model::Entity::Item { item_id } => (None, Some(item_id.as_str())),
     };
@@ -843,7 +838,7 @@ fn append(
         id: inner.db.last_insert_rowid(),
         ts,
         actor: actor.into(),
-        entity,
+        entity: entity.clone(),
         kind: kind.into(),
         data,
     };
@@ -869,7 +864,7 @@ fn resurface(inner: &mut Inner, ts: &dyn Fn() -> String) -> Result<()> {
             }
             _ => json!({"was": "queued"}),
         };
-        append(inner, now.clone(), DAEMON, "item", &id, "item.resurfaced", data)?;
+        append(inner, now.clone(), DAEMON, &model::Entity::item(&id), "item.resurfaced", data)?;
     }
     Ok(())
 }

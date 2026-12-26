@@ -232,6 +232,12 @@ pub enum Entity {
 }
 
 impl Entity {
+    pub fn item(id: impl Into<String>) -> Entity {
+        Entity::Item { item_id: id.into() }
+    }
+    pub fn project(id: impl Into<String>) -> Entity {
+        Entity::Project { project_id: id.into() }
+    }
     pub fn kind(&self) -> &'static str {
         match self {
             Entity::Project { .. } => "project",
