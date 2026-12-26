@@ -227,8 +227,8 @@ pub struct State {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Entity {
-    Project { id: String },
-    Item { id: String },
+    Project { project_id: String },
+    Item { item_id: String },
 }
 
 impl Entity {
@@ -240,7 +240,8 @@ impl Entity {
     }
     pub fn id(&self) -> &str {
         match self {
-            Entity::Project { id } | Entity::Item { id } => id,
+            Entity::Project { project_id } => project_id,
+            Entity::Item { item_id } => item_id,
         }
     }
 }

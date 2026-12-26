@@ -775,8 +775,8 @@ fn read_cursors(db: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
 /// The watchers of the entity an event is about, in `state`.
 fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
     let found = match &ev.entity {
-        model::Entity::Project { id } => state.projects.get(id).map(|p| p.watchers.clone()),
-        model::Entity::Item { id } => state.items.get(id).map(|i| i.watchers.clone()),
+        model::Entity::Project { project_id } => state.projects.get(project_id).map(|p| p.watchers.clone()),
+        model::Entity::Item { item_id } => state.items.get(item_id).map(|i| i.watchers.clone()),
     };
     found.unwrap_or_default()
 }
@@ -825,12 +825,12 @@ fn append(
     data: Value,
 ) -> Result<()> {
     let entity = match entity_type {
-        "project" => model::Entity::Project { id: entity_id.to_string() },
-        _ => model::Entity::Item { id: entity_id.to_string() },
+        "project" => model::Entity::Project { project_id: entity_id.to_string() },
+        _ => model::Entity::Item { item_id: entity_id.to_string() },
     };
     let (project_id, item_id) = match &entity {
-        model::Entity::Project { id } => (Some(id.as_str()), None),
-        model::Entity::Item { id } => (None, Some(id.as_str())),
+        model::Entity::Project { project_id } => (Some(project_id.as_str()), None),
+        model::Entity::Item { item_id } => (None, Some(item_id.as_str())),
     };
     inner
         .db
@@ -922,8 +922,8 @@ fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<
     let rows = stmt.query_map(params![since, limit], |r| {
         let data: String = r.get(6)?;
         let entity = match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
-            (Some(id), _) => model::Entity::Project { id },
-            (None, Some(id)) => model::Entity::Item { id },
+            (Some(id), _) => model::Entity::Project { project_id: id },
+            (None, Some(id)) => model::Entity::Item { item_id: id },
             (None, None) => return Err(rusqlite::Error::InvalidColumnType(3, "entity".into(), rusqlite::types::Type::Null)),
         };
         Ok(Event {

@@ -81,7 +81,7 @@ Every event in the log is published as:
 
 ```json
 {"id": 123, "ts": "2026-11-23T13:39:20.123Z", "type": "item.sent_back",
- "entity": {"type": "item", "id": "p-1a2b"}, "actor": "@person", "watchers": ["helper", "ci-creds"],
+ "entity": {"type": "item", "item_id": "p-1a2b"}, "actor": "@person", "watchers": ["helper", "ci-creds"],
  "data": {"response": "Merged it, thanks."}}
 ```
 
