@@ -783,7 +783,7 @@ fn print_event(e: &Value) {
         });
     let summary = (summary + &files_note(d)).trim().to_string();
     // not cut short: a response is the answer whoever asked is waiting for; its lines stay in their column
-    let eid = e["entity"]["id"].as_str().unwrap_or("");
+    let eid = ["item_id", "project_id"].iter().find_map(|k| e["entity"][k].as_str()).unwrap_or("");
     let head = format!(
         "{:>5}  {:<16} {:<12} {:<20} {:<14} ",
         e["id"],
