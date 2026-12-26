@@ -145,7 +145,6 @@ fn events_reference_their_entity_with_a_foreign_key() {
             rusqlite::params![project, item],
         )
     };
-    // an event points at an existing project or an existing item, never both and never a missing one
     assert!(insert(Some("nope"), None).is_err());
     assert!(insert(None, Some(&a)).is_ok());
     assert!(insert(Some("ci"), Some(&a)).is_err());

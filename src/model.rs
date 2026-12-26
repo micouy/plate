@@ -224,7 +224,6 @@ pub struct State {
     pub items: IndexMap<String, Item>,
 }
 
-/// The entity an event is about: a project or an item.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Entity {
