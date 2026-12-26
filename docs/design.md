@@ -235,7 +235,7 @@ the longest attended first, takes over at once. You can't switch between overdue
 It never takes the page while you are busy: not while you type, nor for up to a minute while a response to
 another card or a message is half written; a toast says it is coming. It can't be turned off.
 
-The daemon keeps a `viewing` table of spans when a Plate page was open, the machine awake and its display on:
+The daemon keeps an `attention_spans` table of spans when a Plate page was open, the machine awake and its display on:
 the page's stream (`?page`) keeps a span open, the daemon beats every 10 s, and a beat that comes late (the
 machine slept, so the daemon did too) starts a new span. A machine can also stay awake in the dark (an agent's
 `caffeinate` holds off sleep): a beat while the display is off (on macOS, the main display is asleep) ends the

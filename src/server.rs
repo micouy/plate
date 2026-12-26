@@ -152,7 +152,7 @@ pub fn serve(port: Option<u16>) -> std::result::Result<(), String> {
         eprintln!("plated listening on http://{addr}/ (db {})", store.path.display());
         let beating = store.clone();
         tokio::spawn(async move {
-            let mut beats = tokio::time::interval(crate::viewing::BEAT);
+            let mut beats = tokio::time::interval(crate::attention_spans::BEAT);
             loop {
                 beats.tick().await;
                 beating.beat();
@@ -533,7 +533,7 @@ async fn ui_changed(since: &str, wait: Duration) -> Value {
 /// With `as`, the label counts as listening while the stream is open, and the daemon remembers the last event
 /// the label was sent: without `since`, the stream resumes there (see `Store::resume`). Without `as` (the web
 /// UI), it also says `event: presence` whenever who listens changes. With `page` (the web UI), the person counts
-/// as present while the stream is open (see viewing.rs).
+/// as present while the stream is open (see attention_spans.rs).
 fn stream(app: &App, headers: &HeaderMap, q: &BTreeMap<String, String>) -> Result<Response, PlateError> {
     let last = headers.get("Last-Event-ID").and_then(|v| v.to_str().ok()).unwrap_or("").trim();
     let since = if last.is_empty() {
