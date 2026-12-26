@@ -366,13 +366,22 @@ function connection(live) {
 
 /** @type {EventSource | undefined} */
 let source
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let retry
 
 function connect() {
+  clearTimeout(retry)
   source?.close()
   const src = new EventSource('/api/stream?page') // `page`: the daemon counts the person as present
   source = src
   src.onopen = () => { connection(true); refresh() }
-  src.onerror = () => connection(false) // EventSource reconnects on its own
+  // EventSource retries by itself, but after a sleep that retry can sit in CONNECTING forever: drop it and open
+  // a fresh stream instead.
+  src.onerror = () => {
+    connection(false)
+    if (source !== src) return
+    retry = setTimeout(connect, 2000)
+  }
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let pending
   const soon = () => {
@@ -382,21 +391,6 @@ function connect() {
   src.addEventListener('plate', soon)
   src.addEventListener('presence', soon) // an agent started or stopped listening
 }
-
-// A stream can die quietly after the page or the laptop sleeps: the browser keeps the dead connection, EventSource
-// reports no error. The page's own timer notices a sleep (a tick that comes much later than expected) and takes a
-// fresh stream; so does a tab that was hidden for a while.
-let lastTick = Date.now()
-setInterval(() => {
-  const now = Date.now()
-  if (document.visibilityState === 'visible' && now - lastTick > 15000) connect()
-  lastTick = now
-}, 5000)
-let hiddenAt = 0
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') hiddenAt = Date.now()
-  else if (hiddenAt && Date.now() - hiddenAt > 30000) connect()
-})
 
 // ------------------------------------------------------------------ hot reload
 
