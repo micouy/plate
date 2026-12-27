@@ -266,7 +266,7 @@ fn actor(headers: &HeaderMap) -> Result<model::Actor, PlateError> {
     model::agent_label(label.as_deref()).map(|label| model::Actor::Agent { label })
 }
 
-/// What the person does (send back, defer, messages, images) is recorded as `@person`: only the web UI does it.
+/// What the person does (send back, defer, messages, images) is recorded as the person: only the web UI does it.
 /// An agent's request says who it is, so one here is a mistake (nothing stops a process that leaves it out).
 fn the_person(headers: &HeaderMap) -> Result<(), PlateError> {
     if headers.contains_key("X-Plate-Actor") {

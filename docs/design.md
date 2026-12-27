@@ -11,7 +11,7 @@ them.
 
 In the log an agent's actor is `{"type": "agent", "label": label}`, the person's is `{"type": "person"}` and the daemon's own is `{"type": "daemon"}`. A label
 is 1 to 80 characters on one line: letters and digits of any script, spaces and punctuation, with no control,
-bidi or zero-width characters, and not starting with `@`. Over HTTP an agent sends it percent-encoded in
+bidi or zero-width characters. Over HTTP an agent sends it percent-encoded in
 `X-Plate-Actor`.
 
 The person's endpoints (send back, defer, messages, images) refuse a request that carries `X-Plate-Actor`, so

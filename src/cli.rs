@@ -18,8 +18,7 @@ the web UI, with \"send back\" and a response. Every card belongs to a project, 
 an id and a name. Everything is an append-only event log.
 
 The CLI is for agents. Who you are: pass --as LABEL (or set PLATE_ACTOR); anything that
-changes the plate needs it. Labels are opaque strings; in events, the person is @person and
-the daemon @plate.
+changes the plate needs it. Labels are opaque strings.
 
 Typical flow for an agent that needs the person:
   plate project add ci-creds \"Move CI to short-lived credentials\" --as ci-creds
@@ -1161,7 +1160,7 @@ mod tests {
     #[test]
     fn the_person_label_is_reserved() {
         assert_eq!(serde_json::to_value(model::Actor::Person).unwrap(), json!({"type": "person"}));
-        assert!(model::agent_label(Some("@person")).is_err());
+        assert!(model::agent_label(Some("@person")).is_ok());
         assert!(model::agent_label(Some("")).is_err());
         assert_eq!(model::agent_label(Some(" ci ")).ok().unwrap(), "ci");
     }

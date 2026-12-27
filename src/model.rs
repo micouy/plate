@@ -16,8 +16,7 @@ pub const RESPONSE_MAX: usize = 2000;
 pub const CHART_POINTS: usize = 24;
 pub const IMAGES_MAX: usize = 8; // images on one response or message
 
-/// Who did something: the person (through the web UI), an agent (under its label, which can't start with `@`),
-/// or the daemon itself (bringing a card onto the plate).
+/// Who did something: the person, an agent, or the daemon itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Actor {
@@ -614,17 +613,14 @@ fn label(value: Option<&Value>, name: &str) -> Result<Option<String>> {
 }
 
 /// A label is 1 to LABEL_MAX characters on one line: letters and digits of any script, spaces and punctuation,
-/// with no control, bidi or zero-width characters, and not starting with `@` (`@person`, `@plate` are reserved).
+/// with no control, bidi or zero-width characters.
 fn check_label(label: &str, name: &str) -> Result<()> {
     check_chars(label, name)?;
     one_line(label, name)?;
-    if label.starts_with('@') {
-        return Err(PlateError::invalid(format!("{name} '{label}': a label can't start with @ (@person and @plate are reserved)")));
-    }
     Ok(())
 }
 
-/// The label an agent acts under: required, at most LABEL_MAX characters, not starting with `@`.
+/// The label an agent acts under: required, at most LABEL_MAX characters.
 pub fn agent_label(value: Option<&str>) -> Result<String> {
     let label = value.map(str::trim).unwrap_or_default();
     if !label.is_empty() {

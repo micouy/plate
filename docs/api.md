@@ -56,8 +56,8 @@ GET   /api/ui?since=HASH               the web page's own file hashes, for reloa
 Plate stays unaware of any consumer. It publishes every event; consumers decide what to do.
 Labels (agents' actors, watchers) are opaque strings to Plate. An event's `actor` is `{"type": "agent", "label": label}` for an agent, or
 `{"type": "person"}` for what the person did in the web UI (send back, defer, a message to a project), or `{"type": "daemon"}` for what
-the daemon did by itself (bring a card onto the plate). No label starts with `@` (see [design.md](design.md) for the
-characters a label may hold). An agent sends its label percent-encoded (UTF-8) in `X-Plate-Actor`, and in the
+the daemon did by itself (bring a card onto the plate). See [design.md](design.md) for the
+characters a label may hold. An agent sends its label percent-encoded (UTF-8) in `X-Plate-Actor`, and in the
 stream's `as=` query parameter, so any label fits.
 
 ### Watchers

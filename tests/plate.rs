@@ -602,7 +602,7 @@ fn watcher_defaults() {
     // what the person says to a project goes to its watchers only; the page counts its card watchers as on it too
     assert_eq!(model::audience(&c.store.state(), "ci"), vec!["agent", "helper"]);
     assert_eq!(model::agents_on(&c.store.state(), "ci"), vec!["agent", "helper", "asker", "extra"]);
-    for bad in [json!({"watchers": ["@person"]}), json!({"from": "@plate"})] {
+    for bad in [json!({"watchers": ["with\nnewline"]}), json!({"from": "with\ttab"})] {
         assert_eq!(kind(c.try_card("a", "ci", bad, "asker")), ErrorKind::Invalid);
     }
 }
@@ -722,7 +722,7 @@ fn api_flow_and_errors() {
     assert_eq!(s.call("POST", "/api/items", Some(json!({"task": "x"})), &actor).0, 400);
     // an agent says who it is, and can't be the person
     let task = json!({"task": "x", "project": "api-project"});
-    for headers in [&[][..], &[("X-Plate-Actor", "  ")][..], &[("X-Plate-Actor", "@person")][..]] {
+    for headers in [&[][..], &[("X-Plate-Actor", "  ")][..]] {
         let (status, e) = s.call("POST", "/api/items", Some(task.clone()), headers);
         assert_eq!(status, 400, "{e}");
     }
@@ -946,7 +946,7 @@ fn any_label_works_end_to_end() {
     let (_, plate) = s.call("GET", "/api/plate", None, &[]);
     let listening: Vec<Value> = plate["projects"].as_array().unwrap().iter().flat_map(|p| p["listening"].as_array().unwrap().clone()).collect();
     assert!(listening.contains(&json!("two words")), "{listening:?}");
-    assert_eq!(s.cli(&["project", "add", "q", "Q", "--as", "@person"]).0, 2);
+    assert_eq!(s.cli(&["project", "add", "q", "Q", "--as", "@person"]).0, 0);
 }
 
 #[test]
