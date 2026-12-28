@@ -63,6 +63,7 @@ pub fn insert_event(db: &Connection, ts: &str, actor: &Actor, entity: &model::En
         "INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![ts, serde_json::to_string(actor).unwrap(), project_id, item_id, kind, data.to_string()],
     )?;
+
     Ok(db.last_insert_rowid())
 }
 
@@ -108,6 +109,7 @@ pub fn save_cursor(db: &Connection, actor: &str, id: i64) -> rusqlite::Result<()
 pub fn read_spans(db: &Connection) -> rusqlite::Result<Vec<Span>> {
     let mut stmt = db.prepare("SELECT start, end FROM attention_span ORDER BY id")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+
     Ok(rows
         .filter_map(|r| r.ok())
         .filter_map(|(start, end)| Some(Span { start: parse_time(&start)?, end: parse_time(&end)? }))
