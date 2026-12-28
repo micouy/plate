@@ -39,15 +39,32 @@ pub fn clear_views(db: &Connection) -> rusqlite::Result<()> {
 
 pub fn materialize(db: &Connection, state: &State) -> rusqlite::Result<()> {
     // serde_json keeps object keys sorted, so the stored JSON is stable
+    db.execute_batch("DELETE FROM project_watchers; DELETE FROM item_watchers;")?;
+
     for (id, project) in &state.projects {
-        db.execute(
-            "INSERT OR REPLACE INTO projects (id, data_json) VALUES (?1, ?2)",
-            params![id, json!(project).to_string()],
-        )?;
+        let mut v = json!(project);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("watchers"); // in project_watchers
+        }
+
+        db.execute("INSERT OR REPLACE INTO projects (id, data_json) VALUES (?1, ?2)", params![id, v.to_string()])?;
+
+        for label in &project.watchers {
+            db.execute("INSERT OR REPLACE INTO project_watchers (project_id, label) VALUES (?1, ?2)", params![id, label])?;
+        }
     }
 
     for (id, item) in &state.items {
-        db.execute("INSERT OR REPLACE INTO items (id, data_json) VALUES (?1, ?2)", params![id, json!(item).to_string()])?;
+        let mut v = json!(item);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("watchers"); // in item_watchers
+        }
+
+        db.execute("INSERT OR REPLACE INTO items (id, data_json) VALUES (?1, ?2)", params![id, v.to_string()])?;
+
+        for label in &item.watchers {
+            db.execute("INSERT OR REPLACE INTO item_watchers (item_id, label) VALUES (?1, ?2)", params![id, label])?;
+        }
     }
 
     Ok(())

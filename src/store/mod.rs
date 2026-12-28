@@ -139,6 +139,7 @@ impl Store {
         queries::init(&db).map_err(|e| e.to_string())?;
         let events = queries::read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
+        queries::materialize(&db, &state).map_err(|e| e.to_string())?; // keeps the tables in step after a schema change
         let ids = envelopes.iter().map(envelope_id).collect();
         let (published, _) = watch::channel(envelopes.len());
         let cursors = queries::read_cursors(&db).map_err(|e| e.to_string())?;
