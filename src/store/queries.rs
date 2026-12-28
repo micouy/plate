@@ -44,9 +44,11 @@ pub fn materialize(db: &Connection, state: &State) -> rusqlite::Result<()> {
             params![id, json!(project).to_string()],
         )?;
     }
+
     for (id, item) in &state.items {
         db.execute("INSERT OR REPLACE INTO items (id, data_json) VALUES (?1, ?2)", params![id, json!(item).to_string()])?;
     }
+
     Ok(())
 }
 
@@ -56,6 +58,7 @@ pub fn insert_event(db: &Connection, ts: &str, actor: &Actor, entity: &model::En
         model::Entity::Project { project_id } => (Some(project_id.as_str()), None),
         model::Entity::Item { item_id } => (None, Some(item_id.as_str())),
     };
+
     db.execute(
         "INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![ts, serde_json::to_string(actor).unwrap(), project_id, item_id, kind, data.to_string()],
@@ -67,8 +70,10 @@ pub fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<
     let mut stmt = db.prepare(
         "SELECT id, ts, actor, project_id, item_id, type, data_json FROM events WHERE id > ?1 ORDER BY id LIMIT ?2",
     )?;
+
     let rows = stmt.query_map(params![since, limit], |r| {
         let data: String = r.get(6)?;
+
         Ok(Event {
             id: r.get(0)?,
             ts: r.get(1)?,
@@ -82,6 +87,7 @@ pub fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<
             data: serde_json::from_str(&data).unwrap_or(Value::Null),
         })
     })?;
+
     rows.collect()
 }
 
