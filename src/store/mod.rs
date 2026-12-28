@@ -8,46 +8,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use crate::model::{self, iso, parse_time, Actor, CardState, Event, PlateError, Result, State};
-use crate::attention_span::{self, Span};
+use crate::attention_span;
 
-const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  ts TEXT NOT NULL,
-  actor TEXT NOT NULL CHECK (json_valid(actor)),
-  project_id TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED,
-  item_id TEXT REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED,
-  type TEXT NOT NULL,
-  data_json TEXT NOT NULL,
-  CHECK ((project_id IS NULL) <> (item_id IS NULL))
-);
-CREATE INDEX IF NOT EXISTS events_project ON events(project_id, id);
-CREATE INDEX IF NOT EXISTS events_item ON events(item_id, id);
-CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
--- delivery, not history: the last event id each label's stream was sent, so a new subscription resumes there
-CREATE TABLE IF NOT EXISTS cursors (actor TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
--- pasted images, by content: events refer to them by id; never changed or deleted
-CREATE TABLE IF NOT EXISTS images (
-  id TEXT PRIMARY KEY,
-  mime TEXT NOT NULL,
-  bytes BLOB NOT NULL,
-  ts TEXT NOT NULL,
-  actor TEXT NOT NULL
-);
--- when the person could see the plate: a page open, the machine awake and its display on (see attention_span.rs); not history
-CREATE TABLE IF NOT EXISTS attention_span (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  start TEXT NOT NULL,
-  end TEXT NOT NULL
-);
-";
+mod queries;
+mod schema;
+
 
 /// The largest image the daemon takes.
 pub const IMAGE_MAX_BYTES: usize = 20 * 1024 * 1024;
@@ -165,14 +136,12 @@ impl Store {
         }
         let db = Connection::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         private_file(&path)?; // before WAL: SQLite gives its -wal and -shm files the database's permissions
-        db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())).map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA foreign_keys=ON").map_err(|e| e.to_string())?;
-        db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-        let events = read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
+        queries::init(&db).map_err(|e| e.to_string())?;
+        let events = queries::read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
         let ids = envelopes.iter().map(envelope_id).collect();
         let (published, _) = watch::channel(envelopes.len());
-        let cursors = read_cursors(&db).map_err(|e| e.to_string())?;
+        let cursors = queries::read_cursors(&db).map_err(|e| e.to_string())?;
         Ok(Store {
             path,
             clock,
@@ -220,13 +189,13 @@ impl Store {
     }
 
     pub fn read_events(&self) -> Vec<Event> {
-        read_events(&self.inner().db, 0, i64::MAX).expect("events are readable")
+        queries::read_events(&self.inner().db, 0, i64::MAX).expect("events are readable")
     }
 
     /// Recompute state and the materialized tables from the event log.
     pub fn rebuild(&self) -> std::result::Result<State, String> {
         let mut inner = self.inner();
-        let events = read_events(&inner.db, 0, i64::MAX).map_err(|e| e.to_string())?;
+        let events = queries::read_events(&inner.db, 0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
         inner.state = state;
         {
@@ -235,9 +204,10 @@ impl Store {
             feed.envelopes = envelopes;
         }
         let db = &inner.db;
-        db.execute_batch("BEGIN IMMEDIATE; DELETE FROM projects; DELETE FROM items;").map_err(|e| e.to_string())?;
-        materialize(db, &inner.state).map_err(|e| e.to_string())?;
-        db.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+        queries::begin(db).map_err(|e| e.to_string())?;
+        queries::clear_views(db).map_err(|e| e.to_string())?;
+        queries::materialize(db, &inner.state).map_err(|e| e.to_string())?;
+        queries::commit(db).map_err(|e| e.to_string())?;
         Ok(inner.state.clone())
     }
 
@@ -246,7 +216,7 @@ impl Store {
         let mut inner = self.inner();
         let snapshot = inner.state.clone();
         let last_ts = inner.last_ts.clone();
-        inner.db.execute_batch("BEGIN IMMEDIATE").map_err(db_err)?;
+        queries::begin(&inner.db).map_err(db_err)?;
         inner.pending.clear();
         let ts_cell = std::cell::RefCell::new(last_ts.clone());
         let next_ts = || {
@@ -261,8 +231,8 @@ impl Store {
             ts
         };
         let result = f(&mut inner, &next_ts).and_then(|r| {
-            materialize(&inner.db, &inner.state).map_err(db_err)?;
-            inner.db.execute_batch("COMMIT").map_err(db_err)?;
+            queries::materialize(&inner.db, &inner.state).map_err(db_err)?;
+            queries::commit(&inner.db).map_err(db_err)?;
             Ok(r)
         });
         match result {
@@ -274,7 +244,7 @@ impl Store {
                 Ok(r)
             }
             Err(e) => {
-                let _ = inner.db.execute_batch("ROLLBACK");
+                let _ = queries::rollback(&inner.db);
                 inner.state = snapshot;
                 inner.last_ts = last_ts;
                 inner.pending.clear();
@@ -411,7 +381,7 @@ impl Store {
         let inner = self.inner();
         let now = iso((self.clock)());
         let mut view = model::plate_view(&inner.state, &now);
-        let spans = read_spans(&inner.db).unwrap_or_default();
+        let spans = queries::read_spans(&inner.db).unwrap_or_default();
         let listening: Vec<String> = self.listeners.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for project in view["projects"].as_array_mut().expect("projects are a list") {
             let id = project["id"].as_str().unwrap_or_default().to_string();
@@ -427,7 +397,7 @@ impl Store {
             }
         }
         let obj = view.as_object_mut().expect("the plate is an object");
-        obj.insert("last_event_id".into(), json!(last_event_id(&inner.db)));
+        obj.insert("last_event_id".into(), json!(queries::last_event_id(&inner.db)));
         obj.insert("now".into(), json!(now));
         view
     }
@@ -522,22 +492,13 @@ impl Store {
         let hash: String = Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect();
         let id = format!("img-{hash}");
         let at = iso((self.clock)());
-        self.inner()
-            .db
-            .execute(
-                "INSERT OR IGNORE INTO images (id, mime, bytes, ts, actor) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, mime, bytes, at, serde_json::to_string(&actor).unwrap()],
-            )
-            .map_err(db_err)?;
+        queries::insert_image(&self.inner().db, &id, mime, bytes, &at, &actor).map_err(db_err)?;
         Ok(json!({"image": {"id": id, "mime": mime, "url": format!("/api/images/{id}")}}))
     }
 
     /// An image's content type and bytes.
     pub fn image(&self, id: &str) -> Result<(String, Vec<u8>)> {
-        self.inner()
-            .db
-            .query_row("SELECT mime, bytes FROM images WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()
+        queries::image(&self.inner().db, id)
             .map_err(db_err)?
             .ok_or_else(|| PlateError::not_found(format!("no image '{id}'")))
     }
@@ -545,7 +506,7 @@ impl Store {
     // -------------------------------------------------------------- events
 
     pub fn last_event_id(&self) -> i64 {
-        last_event_id(&self.inner().db)
+        queries::last_event_id(&self.inner().db)
     }
 
     /// The newest `limit` events after `since`, oldest first, as the stream sends them (envelopes, see docs/api.md).
@@ -626,7 +587,7 @@ impl Store {
         let now = (self.clock)();
         pages.span = match attention_span::beat(end, now) {
             attention_span::Beat::Extend => {
-                let _ = self.inner().db.execute("UPDATE attention_span SET end = ?1 WHERE id = ?2", params![iso(now), id]);
+                queries::end_span(&self.inner().db, id, now);
                 Some((id, now))
             }
             attention_span::Beat::Restart => self.start_span(),
@@ -635,9 +596,8 @@ impl Store {
 
     fn start_span(&self) -> Option<(i64, DateTime<Utc>)> {
         let now = (self.clock)();
-        let db = &self.inner().db;
-        db.execute("INSERT INTO attention_span (start, end) VALUES (?1, ?1)", params![iso(now)]).ok()?;
-        Some((db.last_insert_rowid(), now))
+        let id = queries::start_span(&self.inner().db, now)?;
+        Some((id, now))
     }
 
     /// Where a subscription by `actor` without a starting id begins: after the last event its streams were sent.
@@ -670,10 +630,7 @@ impl Store {
             }
             cursors.insert(actor.to_string(), id);
         }
-        let _ = self.inner().db.execute(
-            "INSERT INTO cursors (actor, last_id) VALUES (?1, ?2) ON CONFLICT(actor) DO UPDATE SET last_id = excluded.last_id",
-            params![actor, id],
-        );
+        let _ = queries::save_cursor(&self.inner().db, actor, id);
     }
 
     /// Every envelope so far (for tests and debugging).
@@ -720,9 +677,7 @@ fn project_json(state: &State, project: &model::Project) -> Result<Value> {
 /// Every image a response or message names must have been uploaded.
 fn check_images(db: &Connection, data: &Value) -> Result<()> {
     for id in labels(&data["images"]) {
-        let known: Option<i64> =
-            db.query_row("SELECT 1 FROM images WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(db_err)?;
-        if known.is_none() {
+        if !queries::image_exists(db, id).map_err(db_err)? {
             return Err(PlateError::invalid(format!("no image '{id}'; upload it first (POST /api/images)")));
         }
     }
@@ -766,11 +721,6 @@ fn labels(v: &Value) -> impl Iterator<Item = &str> {
     v.as_array().into_iter().flatten().filter_map(Value::as_str)
 }
 
-fn read_cursors(db: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
-    let mut stmt = db.prepare("SELECT actor, last_id FROM cursors")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    rows.collect()
-}
 
 /// The watchers of the entity an event is about, in `state`.
 fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
@@ -823,19 +773,9 @@ fn append(
     kind: &str,
     data: Value,
 ) -> Result<()> {
-    let (project_id, item_id) = match entity {
-        model::Entity::Project { project_id } => (Some(project_id.as_str()), None),
-        model::Entity::Item { item_id } => (None, Some(item_id.as_str())),
-    };
-    inner
-        .db
-        .execute(
-            "INSERT INTO events (ts, actor, project_id, item_id, type, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![ts, serde_json::to_string(actor).unwrap(), project_id, item_id, kind, data.to_string()],
-        )
-        .map_err(db_err)?;
+    let id = queries::insert_event(&inner.db, &ts, actor, entity, kind, &data).map_err(db_err)?;
     let ev = Event {
-        id: inner.db.last_insert_rowid(),
+        id,
         ts,
         actor: actor.clone(),
         entity: entity.clone(),
@@ -896,51 +836,6 @@ fn private_file(path: &std::path::Path) -> std::result::Result<(), String> {
     Ok(())
 }
 
-fn materialize(db: &Connection, state: &State) -> rusqlite::Result<()> {
-    // serde_json keeps object keys sorted, so the stored JSON is stable
-    for (id, project) in &state.projects {
-        db.execute(
-            "INSERT OR REPLACE INTO projects (id, data_json) VALUES (?1, ?2)",
-            params![id, json!(project).to_string()],
-        )?;
-    }
-    for (id, item) in &state.items {
-        db.execute("INSERT OR REPLACE INTO items (id, data_json) VALUES (?1, ?2)", params![id, json!(item).to_string()])?;
-    }
-    Ok(())
-}
 
-fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<Vec<Event>> {
-    let mut stmt = db.prepare(
-        "SELECT id, ts, actor, project_id, item_id, type, data_json FROM events WHERE id > ?1 ORDER BY id LIMIT ?2",
-    )?;
-    let rows = stmt.query_map(params![since, limit], |r| {
-        let data: String = r.get(6)?;
-        Ok(Event {
-            id: r.get(0)?,
-            ts: r.get(1)?,
-            actor: serde_json::from_str(&r.get::<_, String>(2)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-            entity: match (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?) {
-                (Some(id), _) => model::Entity::Project { project_id: id },
-                (None, Some(id)) => model::Entity::Item { item_id: id },
-                (None, None) => return Err(rusqlite::Error::InvalidColumnType(3, "entity".into(), rusqlite::types::Type::Null)),
-            },
-            kind: r.get(5)?,
-            data: serde_json::from_str(&data).unwrap_or(Value::Null),
-        })
-    })?;
-    rows.collect()
-}
 
-fn read_spans(db: &Connection) -> rusqlite::Result<Vec<Span>> {
-    let mut stmt = db.prepare("SELECT start, end FROM attention_span ORDER BY id")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    Ok(rows
-        .filter_map(|r| r.ok())
-        .filter_map(|(start, end)| Some(Span { start: parse_time(&start)?, end: parse_time(&end)? }))
-        .collect())
-}
 
-fn last_event_id(db: &Connection) -> i64 {
-    db.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0)).unwrap_or(0)
-}
