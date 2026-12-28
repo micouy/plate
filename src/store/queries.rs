@@ -16,6 +16,7 @@ use super::schema::SCHEMA;
 pub fn init(db: &Connection) -> rusqlite::Result<()> {
     db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
     db.execute_batch("PRAGMA foreign_keys=ON")?;
+
     db.execute_batch(SCHEMA)
 }
 
@@ -95,6 +96,7 @@ pub fn read_events(db: &Connection, since: i64, limit: i64) -> rusqlite::Result<
 pub fn read_cursors(db: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
     let mut stmt = db.prepare("SELECT actor, last_id FROM cursors")?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+
     rows.collect()
 }
 
@@ -118,6 +120,7 @@ pub fn read_spans(db: &Connection) -> rusqlite::Result<Vec<Span>> {
 
 pub fn start_span(db: &Connection, now: DateTime<Utc>) -> Option<i64> {
     db.execute("INSERT INTO attention_span (start, end) VALUES (?1, ?1)", params![iso(now)]).ok()?;
+
     Some(db.last_insert_rowid())
 }
 
