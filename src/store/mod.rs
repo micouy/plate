@@ -158,6 +158,7 @@ impl Store {
 
     pub fn with_screen(mut self, screen: Screen) -> Store {
         self.screen = screen;
+
         self
     }
 
@@ -208,6 +209,7 @@ impl Store {
         queries::clear_views(db).map_err(|e| e.to_string())?;
         queries::materialize(db, &inner.state).map_err(|e| e.to_string())?;
         queries::commit(db).map_err(|e| e.to_string())?;
+
         Ok(inner.state.clone())
     }
 
@@ -241,6 +243,7 @@ impl Store {
                 let pending = std::mem::take(&mut inner.pending);
                 drop(inner);
                 self.publish(pending);
+
                 Ok(r)
             }
             Err(e) => {
@@ -248,6 +251,7 @@ impl Store {
                 inner.state = snapshot;
                 inner.last_ts = last_ts;
                 inner.pending.clear();
+
                 Err(e)
             }
         }
@@ -278,6 +282,7 @@ impl Store {
             resurface(inner, ts)?;
             Ok(id)
         })?;
+
         Ok(json!({"item": self.get_item(&id)?}))
     }
 
@@ -294,6 +299,7 @@ impl Store {
             }
             Ok(())
         })?;
+
         Ok(json!({"item": self.get_item(item_id)?}))
     }
 
@@ -305,6 +311,7 @@ impl Store {
             append(inner, ts(), &Actor::Person, &model::Entity::item(item_id), "item.sent_back", data)?;
             resurface(inner, ts)
         })?;
+
         Ok(json!({"item": self.get_item(item_id)?}))
     }
 
@@ -317,6 +324,7 @@ impl Store {
             append(inner, ts(), actor, &model::Entity::item(item_id), "item.replied", data)?;
             resurface(inner, ts)
         })?;
+
         Ok(json!({"item": self.get_item(item_id)?}))
     }
 
@@ -332,6 +340,7 @@ impl Store {
             append(inner, ts(), actor, &model::Entity::item(item_id), "item.cancelled", data)?;
             resurface(inner, ts)
         })?;
+
         Ok(json!({"item": self.get_item(item_id)?}))
     }
 
@@ -343,6 +352,7 @@ impl Store {
             append(inner, ts(), &Actor::Person, &model::Entity::item(item_id), "item.deferred", data)?;
             resurface(inner, ts) // "defer now", or room for a card that was due
         })?;
+
         Ok(json!({"item": self.get_item(item_id)?}))
     }
 
@@ -371,6 +381,7 @@ impl Store {
         let mut v = json!(it);
         let name = inner.state.projects.get(&it.project).map(|p| p.name.clone());
         v.as_object_mut().expect("an item is an object").insert("project_name".into(), json!(name));
+
         Ok(v)
     }
 
@@ -399,6 +410,7 @@ impl Store {
         let obj = view.as_object_mut().expect("the plate is an object");
         obj.insert("last_event_id".into(), json!(queries::last_event_id(&inner.db)));
         obj.insert("now".into(), json!(now));
+
         view
     }
 
@@ -410,6 +422,7 @@ impl Store {
             append(inner, ts(), actor, &model::Entity::project(&id), "project.created", data)?;
             Ok(id)
         })?;
+
         Ok(json!({"project": self.get_project(&id)?}))
     }
 
@@ -426,6 +439,7 @@ impl Store {
             }
             Ok(())
         })?;
+
         Ok(json!({"project": self.get_project(project_id)?}))
     }
 
@@ -440,6 +454,7 @@ impl Store {
         })?;
         let state = self.inner().state.clone();
         let message = state.projects[project_id].messages.iter().find(|m| m.id == id).cloned();
+
         Ok(json!({"message": message, "audience": model::audience(&state, project_id)}))
     }
 
@@ -450,6 +465,7 @@ impl Store {
             model::validate_project_archive(project_id, &inner.state)?;
             append(inner, ts(), actor, &model::Entity::project(project_id), "project.archived", json!({}))
         })?;
+
         Ok(json!({"project": self.get_project(project_id)?}))
     }
 
@@ -462,12 +478,14 @@ impl Store {
             }
             append(inner, ts(), actor, &model::Entity::project(project_id), "project.unarchived", json!({}))
         })?;
+
         Ok(json!({"project": self.get_project(project_id)?}))
     }
 
     /// A project, archived or not, with every card it ever had.
     pub fn get_project(&self, project_id: &str) -> Result<Value> {
         let inner = self.inner();
+
         project_json(&inner.state, any_project(&inner.state, project_id)?)
     }
 
@@ -477,6 +495,7 @@ impl Store {
         let mut list: Vec<&model::Project> =
             inner.state.projects.values().filter(|p| model::is_live(Some(p)) != archived).collect();
         list.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+
         list.into_iter().map(|p| project_json(&inner.state, p).expect("a project")).collect()
     }
 
@@ -493,6 +512,7 @@ impl Store {
         let id = format!("img-{hash}");
         let at = iso((self.clock)());
         queries::insert_image(&self.inner().db, &id, mime, bytes, &at, &actor).map_err(db_err)?;
+
         Ok(json!({"image": {"id": id, "mime": mime, "url": format!("/api/images/{id}")}}))
     }
 
@@ -515,6 +535,7 @@ impl Store {
         let from = feed.ids.partition_point(|&id| id <= since);
         let events = &feed.envelopes[from.max(feed.envelopes.len().saturating_sub(limit))..];
         let last_id = events.last().map_or(since, envelope_id);
+
         json!({"events": events, "last_id": last_id})
     }
 
@@ -534,6 +555,7 @@ impl Store {
         let feed = self.feed();
         let out = feed.envelopes.get(pos..).map(<[Value]>::to_vec).unwrap_or_default();
         let next = pos + out.len();
+
         (out, next, feed.closed)
     }
 
@@ -588,6 +610,7 @@ impl Store {
         pages.span = match attention_span::beat(end, now) {
             attention_span::Beat::Extend => {
                 queries::end_span(&self.inner().db, id, now);
+
                 Some((id, now))
             }
             attention_span::Beat::Restart => self.start_span(),
@@ -597,6 +620,7 @@ impl Store {
     fn start_span(&self) -> Option<(i64, DateTime<Utc>)> {
         let now = (self.clock)();
         let id = queries::start_span(&self.inner().db, now)?;
+
         Some((id, now))
     }
 
@@ -618,6 +642,7 @@ impl Store {
             })
             .cloned()
             .collect();
+
         (feed.envelopes.len(), undelivered)
     }
 
@@ -671,6 +696,7 @@ fn project_json(state: &State, project: &model::Project) -> Result<Value> {
     let obj = v.as_object_mut().expect("a project is an object");
     obj.insert("open_items".into(), json!(open));
     obj.insert("cards".into(), json!(all));
+
     Ok(v)
 }
 
@@ -681,6 +707,7 @@ fn check_images(db: &Connection, data: &Value) -> Result<()> {
             return Err(PlateError::invalid(format!("no image '{id}'; upload it first (POST /api/images)")));
         }
     }
+
     Ok(())
 }
 
@@ -710,6 +737,7 @@ fn new_item_id(state: &State) -> Result<String> {
             }
         }
     }
+
     Err(PlateError::internal("no free card id"))
 }
 
@@ -728,6 +756,7 @@ fn watchers_of(ev: &Event, state: &State) -> Vec<String> {
         model::Entity::Project { project_id } => state.projects.get(project_id).map(|p| p.watchers.clone()),
         model::Entity::Item { item_id } => state.items.get(item_id).map(|i| i.watchers.clone()),
     };
+
     found.unwrap_or_default()
 }
 
@@ -740,6 +769,7 @@ fn addressed(ev: &Event, before: &[String], state: &State) -> Vec<String> {
             let after = watchers_of(ev, state);
             let added = after.iter().filter(|w| !before.contains(w));
             let removed = before.iter().filter(|w| !after.contains(w));
+
             added.chain(removed).cloned().collect()
         }
         _ => watchers_of(ev, state),
@@ -762,6 +792,7 @@ fn replay_with_envelopes(events: &[Event]) -> std::result::Result<(State, Vec<Va
     for ev in events {
         envelopes.push(apply_with_envelope(&mut state, ev)?);
     }
+
     Ok((state, envelopes))
 }
 
@@ -784,6 +815,7 @@ fn append(
     };
     let env = apply_with_envelope(&mut inner.state, &ev).map_err(PlateError::internal)?;
     inner.pending.push(env);
+
     Ok(())
 }
 
@@ -800,12 +832,14 @@ fn resurface(inner: &mut Inner, ts: &dyn Fn() -> String) -> Result<()> {
                 if let Some(note) = &it.defer_note {
                     d["note"] = json!(note);
                 }
+
                 d
             }
             _ => json!({"was": "queued"}),
         };
         append(inner, now.clone(), &Actor::Daemon, &model::Entity::item(&id), "item.resurfaced", data)?;
     }
+
     Ok(())
 }
 
@@ -821,6 +855,7 @@ pub fn private_dir(dir: &std::path::Path) -> std::result::Result<(), String> {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("cannot restrict {}: {e}", dir.display()))?;
     }
+
     Ok(())
 }
 
@@ -833,6 +868,7 @@ fn private_file(path: &std::path::Path) -> std::result::Result<(), String> {
             .map_err(|e| format!("cannot restrict {}: {e}", path.display()))?;
     }
     let _ = path;
+
     Ok(())
 }
 
