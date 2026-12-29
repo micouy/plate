@@ -323,6 +323,7 @@ enum ProjectCommand {
 
 // ------------------------------------------------------------------ the API client
 
+#[doc(hidden)]
 pub struct ApiError {
     /// The HTTP status, or one of the codes below.
     status: u16,
@@ -516,6 +517,7 @@ fn stream(since: Option<i64>, listener: Option<&str>, mut f: impl FnMut(&Value))
 
 /// Text from cards, events and errors without control characters (but with its line breaks and tabs), so it
 /// can't move the cursor, clear the screen or retitle the terminal it is printed to.
+#[doc(hidden)]
 pub fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
 }
@@ -827,6 +829,7 @@ fn agent(who: &Who) -> Result<String, ApiError> {
 }
 
 /// `LABEL=URL`, or a bare URL (its own label). The label ends at the `=` before `http`, so URLs keep theirs.
+#[doc(hidden)]
 pub fn parse_link(s: &str) -> Result<Value, ApiError> {
     let s = s.trim();
     let lower = s.to_ascii_lowercase();
