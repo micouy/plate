@@ -323,7 +323,7 @@ enum ProjectCommand {
 
 // ------------------------------------------------------------------ the API client
 
-struct ApiError {
+pub struct ApiError {
     /// The HTTP status, or one of the codes below.
     status: u16,
     message: String,
@@ -516,7 +516,7 @@ fn stream(since: Option<i64>, listener: Option<&str>, mut f: impl FnMut(&Value))
 
 /// Text from cards, events and errors without control characters (but with its line breaks and tabs), so it
 /// can't move the cursor, clear the screen or retitle the terminal it is printed to.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
 }
 
@@ -827,7 +827,7 @@ fn agent(who: &Who) -> Result<String, ApiError> {
 }
 
 /// `LABEL=URL`, or a bare URL (its own label). The label ends at the `=` before `http`, so URLs keep theirs.
-fn parse_link(s: &str) -> Result<Value, ApiError> {
+pub fn parse_link(s: &str) -> Result<Value, ApiError> {
     let s = s.trim();
     let lower = s.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
@@ -1134,34 +1134,5 @@ pub fn main() -> i32 {
             eprintln!("plate: {}", clean(&e.message));
             e.exit_code()
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_link_keeps_the_equals_signs_of_its_url() {
-        let l = parse_link("PR=https://x.com/?a=b&c=d").ok().unwrap();
-        assert_eq!(l, json!({"label": "PR", "url": "https://x.com/?a=b&c=d"}));
-        let l = parse_link("https://x.com/?a=b").ok().unwrap();
-        assert_eq!(l, json!({"url": "https://x.com/?a=b"}));
-        let l = parse_link("PR=HTTPS://X.com/1").ok().unwrap();
-        assert_eq!(l, json!({"label": "PR", "url": "HTTPS://X.com/1"}));
-        assert!(parse_link("no link here").is_err());
-    }
-
-    #[test]
-    fn printed_text_has_no_control_characters() {
-        assert_eq!(clean("a\x1b[2Jb\x07\nc\td"), "a[2Jb\nc\td");
-    }
-
-    #[test]
-    fn the_person_label_is_reserved() {
-        assert_eq!(serde_json::to_value(model::Actor::Person).unwrap(), json!({"type": "person"}));
-        assert!(model::agent_label(Some("@person")).is_ok());
-        assert!(model::agent_label(Some("")).is_err());
-        assert_eq!(model::agent_label(Some(" ci ")).ok().unwrap(), "ci");
     }
 }
