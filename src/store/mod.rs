@@ -154,15 +154,18 @@ impl Store {
         queries::init(&db).map_err(|e| e.to_string())?;
         let events = queries::read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
-        queries::materialize(&db, &state).map_err(|e| e.to_string())?; // keeps the tables in step after a schema change
+        let inner = Inner { db, state, last_ts: None, pending: vec![] };
+        // the tables may lag behind a schema change; bring them in step
+        queries::begin(&inner.db).map_err(|e| e.to_string())?;
+        inner.commit().map_err(|e| e.to_string())?;
         let ids = envelopes.iter().map(envelope_id).collect();
         let (published, _) = watch::channel(envelopes.len());
-        let cursors = queries::read_cursors(&db).map_err(|e| e.to_string())?;
+        let cursors = queries::read_cursors(&inner.db).map_err(|e| e.to_string())?;
         Ok(Store {
             path,
             clock,
             screen: Arc::new(|| true),
-            inner: Mutex::new(Inner { db, state, last_ts: None, pending: vec![] }),
+            inner: Mutex::new(inner),
             feed: Mutex::new(Feed { envelopes, ids, closed: false }),
             published,
             cursors: Mutex::new(cursors),
