@@ -59,6 +59,15 @@ struct Inner {
     pending: Vec<Value>,
 }
 
+impl Inner {
+    /// End a write: write the state's derived tables, then commit. The only way a write finishes.
+    fn commit(&self) -> rusqlite::Result<()> {
+        queries::materialize(&self.db, &self.state)?;
+
+        queries::commit(&self.db)
+    }
+}
+
 /// Envelopes (see docs/api.md) of every committed event, in id order, for /api/stream replay.
 struct Feed {
     envelopes: Vec<Value>,
@@ -211,11 +220,9 @@ impl Store {
             feed.ids = envelopes.iter().map(envelope_id).collect();
             feed.envelopes = envelopes;
         }
-        let db = &inner.db;
-        queries::begin(db).map_err(|e| e.to_string())?;
-        queries::clear_views(db).map_err(|e| e.to_string())?;
-        queries::materialize(db, &inner.state).map_err(|e| e.to_string())?;
-        queries::commit(db).map_err(|e| e.to_string())?;
+        queries::begin(&inner.db).map_err(|e| e.to_string())?;
+        queries::clear_views(&inner.db).map_err(|e| e.to_string())?;
+        inner.commit().map_err(|e| e.to_string())?;
 
         Ok(inner.state.clone())
     }
@@ -240,8 +247,8 @@ impl Store {
             ts
         };
         let result = f(&mut inner, &next_ts).and_then(|r| {
-            queries::materialize(&inner.db, &inner.state).map_err(db_err)?;
-            queries::commit(&inner.db).map_err(db_err)?;
+            inner.commit().map_err(db_err)?;
+
             Ok(r)
         });
         match result {
