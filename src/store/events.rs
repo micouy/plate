@@ -4,7 +4,7 @@ use super::*;
 
 impl Store {
     pub fn last_event_id(&self) -> i64 {
-        queries::last_event_id(&self.inner().db)
+        self.inner().db.last_event_id()
     }
 
     pub fn events(&self, since: i64, limit: usize) -> Value {

@@ -115,7 +115,7 @@ impl Store {
         let inner = self.inner();
         let now = iso((self.clock)());
         let mut view = model::plate_view(&inner.state, &now);
-        let spans = queries::read_spans(&inner.db).unwrap_or_default();
+        let spans = inner.db.read_spans().unwrap_or_default();
         let listening: Vec<String> = self.listeners.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for project in view["projects"].as_array_mut().expect("projects are a list") {
             let id = project["id"].as_str().unwrap_or_default().to_string();
@@ -131,7 +131,7 @@ impl Store {
             }
         }
         let obj = view.as_object_mut().expect("the plate is an object");
-        obj.insert("last_event_id".into(), json!(queries::last_event_id(&inner.db)));
+        obj.insert("last_event_id".into(), json!(inner.db.last_event_id()));
         obj.insert("now".into(), json!(now));
 
         view

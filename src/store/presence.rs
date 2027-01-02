@@ -34,7 +34,7 @@ impl Store {
         let now = (self.clock)();
         pages.span = match attention_span::beat(end, now) {
             attention_span::Beat::Extend => {
-                queries::end_span(&self.inner().db, id, now);
+                self.inner().db.end_span(id, now);
 
                 Some((id, now))
             }
@@ -44,7 +44,7 @@ impl Store {
 
     pub(super) fn start_span(&self) -> Option<(i64, DateTime<Utc>)> {
         let now = (self.clock)();
-        let id = queries::start_span(&self.inner().db, now)?;
+        let id = self.inner().db.start_span(now)?;
 
         Some((id, now))
     }
@@ -79,7 +79,7 @@ impl Store {
             }
             cursors.insert(actor.to_string(), id);
         }
-        let _ = queries::save_cursor(&self.inner().db, actor, id);
+        let _ = self.inner().db.save_cursor(actor, id);
     }
 
     pub fn envelopes(&self) -> Vec<Value> {

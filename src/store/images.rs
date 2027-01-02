@@ -13,13 +13,13 @@ impl Store {
         let hash: String = Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect();
         let id = format!("img-{hash}");
         let at = iso((self.clock)());
-        queries::insert_image(&self.inner().db, &id, mime, bytes, &at, &actor).map_err(db_err)?;
+        self.inner().db.insert_image(&id, mime, bytes, &at, &actor).map_err(db_err)?;
 
         Ok(json!({"image": {"id": id, "mime": mime, "url": format!("/api/images/{id}")}}))
     }
 
     pub fn image(&self, id: &str) -> Result<(String, Vec<u8>)> {
-        queries::image(&self.inner().db, id)
+        self.inner().db.image(id)
             .map_err(db_err)?
             .ok_or_else(|| PlateError::not_found(format!("no image '{id}'")))
     }
