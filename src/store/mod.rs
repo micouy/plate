@@ -51,7 +51,7 @@ fn db_err(e: rusqlite::Error) -> PlateError {
 }
 
 /// A write in progress: the database, the state it changes, and the envelopes of the transaction.
-struct Tx {
+struct StoreState {
     db: queries::Db,
     state: State,
     last_ts: Option<String>,
@@ -59,9 +59,9 @@ struct Tx {
     pending: Vec<Value>,
 }
 
-impl Tx {
+impl StoreState {
     /// Run `f` as one write: a transaction that materializes the state's tables and commits, or rolls back.
-    fn write<T>(&mut self, f: impl FnOnce(&mut Tx, &dyn Fn() -> String) -> Result<T>, clock: &Clock) -> Result<T> {
+    fn write<T>(&mut self, f: impl FnOnce(&mut StoreState, &dyn Fn() -> String) -> Result<T>, clock: &Clock) -> Result<T> {
         let snapshot = self.state.clone();
         let last_ts = self.last_ts.clone();
         self.pending.clear();
@@ -113,7 +113,7 @@ pub struct Store {
     pub path: PathBuf,
     clock: Clock,
     screen: Screen,
-    inner: Mutex<Tx>,
+    inner: Mutex<StoreState>,
     feed: Mutex<Feed>,
     /// The number of envelopes so far; stream subscribers wait on its changes.
     published: watch::Sender<usize>,
@@ -187,7 +187,7 @@ impl Store {
         private_file(&path)?; // before WAL: SQLite gives its -wal and -shm files the database's permissions
         let events = db.read_events(0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
-        let inner = Tx { db, state, last_ts: None, pending: vec![] };
+        let inner = StoreState { db, state, last_ts: None, pending: vec![] };
         // the tables may lag behind a schema change; bring them in step
         inner.db.begin().map_err(|e| e.to_string())?;
         inner.db.materialize(&inner.state).map_err(|e| e.to_string())?;
@@ -215,7 +215,7 @@ impl Store {
         self
     }
 
-    fn inner(&self) -> MutexGuard<'_, Tx> {
+    fn inner(&self) -> MutexGuard<'_, StoreState> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -266,7 +266,7 @@ impl Store {
     }
 
     /// Run `f` as one write: a transaction that materializes the state's tables and commits.
-    fn tx<T>(&self, f: impl FnOnce(&mut Tx, &dyn Fn() -> String) -> Result<T>) -> Result<T> {
+    fn tx<T>(&self, f: impl FnOnce(&mut StoreState, &dyn Fn() -> String) -> Result<T>) -> Result<T> {
         let mut inner = self.inner();
         let r = inner.write(f, &self.clock)?;
         let pending = std::mem::take(&mut inner.pending);
@@ -426,7 +426,7 @@ fn replay_with_envelopes(events: &[Event]) -> std::result::Result<(State, Vec<Va
 }
 
 fn append(
-    inner: &mut Tx,
+    inner: &mut StoreState,
     ts: String,
     actor: &Actor,
     entity: &model::Entity,
@@ -450,7 +450,7 @@ fn append(
 
 /// Inside a transaction: bring the due reminders and queued cards onto the plate, as many as fit
 /// (`model::next_onto_plate`).
-fn resurface(inner: &mut Tx, ts: &dyn Fn() -> String) -> Result<()> {
+fn resurface(inner: &mut StoreState, ts: &dyn Fn() -> String) -> Result<()> {
     let now = ts();
     for id in model::next_onto_plate(&inner.state, &now) {
         // what it waited as: a deferred card carries the person's time and note, for its agent to read
