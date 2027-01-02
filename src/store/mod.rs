@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use serde_json::{json, Value};
 use tokio::sync::watch;
@@ -52,7 +51,7 @@ fn db_err(e: rusqlite::Error) -> PlateError {
 }
 
 struct Inner {
-    db: Connection,
+    db: queries::Db,
     state: State,
     last_ts: Option<String>,
     /// Envelopes of the transaction in progress, published once it commits.
@@ -60,11 +59,45 @@ struct Inner {
 }
 
 impl Inner {
-    /// End a write: write the state's derived tables, then commit. The only way a write finishes.
-    fn commit(&self) -> rusqlite::Result<()> {
-        queries::materialize(&self.db, &self.state)?;
+    /// Run `f` as one write: a transaction that materializes the state's tables and commits, or rolls back.
+    fn write<T>(&mut self, f: impl FnOnce(&mut Inner, &dyn Fn() -> String) -> Result<T>, clock: &Clock) -> Result<T> {
+        let snapshot = self.state.clone();
+        let last_ts = self.last_ts.clone();
+        self.pending.clear();
+        self.db.begin().map_err(db_err)?;
+        let ts_cell = std::cell::RefCell::new(last_ts.clone());
+        let next_ts = || {
+            // keep the log monotonic even if the clock steps back
+            let mut last = ts_cell.borrow_mut();
+            let ts = iso(clock());
+            let ts = match last.as_ref() {
+                Some(prev) if &ts < prev => prev.clone(),
+                _ => ts,
+            };
+            *last = Some(ts.clone());
+            ts
+        };
+        let result = f(self, &next_ts).and_then(|r| {
+            self.db.materialize(&self.state).map_err(db_err)?;
+            self.db.commit().map_err(db_err)?;
 
-        queries::commit(&self.db)
+            Ok(r)
+        });
+        match result {
+            Ok(r) => {
+                self.last_ts = ts_cell.into_inner();
+
+                Ok(r)
+            }
+            Err(e) => {
+                let _ = self.db.rollback();
+                self.state = snapshot;
+                self.last_ts = last_ts;
+                self.pending.clear();
+
+                Err(e)
+            }
+        }
     }
 }
 
@@ -149,18 +182,18 @@ impl Store {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             private_dir(dir)?;
         }
-        let db = Connection::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let db = queries::Db::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         private_file(&path)?; // before WAL: SQLite gives its -wal and -shm files the database's permissions
-        queries::init(&db).map_err(|e| e.to_string())?;
-        let events = queries::read_events(&db, 0, i64::MAX).map_err(|e| e.to_string())?;
+        let events = db.read_events(0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
         let inner = Inner { db, state, last_ts: None, pending: vec![] };
         // the tables may lag behind a schema change; bring them in step
-        queries::begin(&inner.db).map_err(|e| e.to_string())?;
-        inner.commit().map_err(|e| e.to_string())?;
+        inner.db.begin().map_err(|e| e.to_string())?;
+        inner.db.materialize(&inner.state).map_err(|e| e.to_string())?;
+        inner.db.commit().map_err(|e| e.to_string())?;
         let ids = envelopes.iter().map(envelope_id).collect();
         let (published, _) = watch::channel(envelopes.len());
-        let cursors = queries::read_cursors(&inner.db).map_err(|e| e.to_string())?;
+        let cursors = inner.db.read_cursors().map_err(|e| e.to_string())?;
         Ok(Store {
             path,
             clock,
@@ -209,13 +242,13 @@ impl Store {
     }
 
     pub fn read_events(&self) -> Vec<Event> {
-        queries::read_events(&self.inner().db, 0, i64::MAX).expect("events are readable")
+        self.inner().db.read_events(0, i64::MAX).expect("events are readable")
     }
 
     /// Recompute state and the materialized tables from the event log.
     pub fn rebuild(&self) -> std::result::Result<State, String> {
         let mut inner = self.inner();
-        let events = queries::read_events(&inner.db, 0, i64::MAX).map_err(|e| e.to_string())?;
+        let events = inner.db.read_events(0, i64::MAX).map_err(|e| e.to_string())?;
         let (state, envelopes) = replay_with_envelopes(&events)?;
         inner.state = state;
         {
@@ -223,55 +256,23 @@ impl Store {
             feed.ids = envelopes.iter().map(envelope_id).collect();
             feed.envelopes = envelopes;
         }
-        queries::begin(&inner.db).map_err(|e| e.to_string())?;
-        queries::clear_views(&inner.db).map_err(|e| e.to_string())?;
-        inner.commit().map_err(|e| e.to_string())?;
+        inner.db.begin().map_err(|e| e.to_string())?;
+        inner.db.clear_views().map_err(|e| e.to_string())?;
+        inner.db.materialize(&inner.state).map_err(|e| e.to_string())?;
+        inner.db.commit().map_err(|e| e.to_string())?;
 
         Ok(inner.state.clone())
     }
 
-    /// Run `f` inside one SQLite transaction; roll back both the database and memory on error.
+    /// Run `f` as one write: a transaction that materializes the state's tables and commits.
     fn tx<T>(&self, f: impl FnOnce(&mut Inner, &dyn Fn() -> String) -> Result<T>) -> Result<T> {
         let mut inner = self.inner();
-        let snapshot = inner.state.clone();
-        let last_ts = inner.last_ts.clone();
-        queries::begin(&inner.db).map_err(db_err)?;
-        inner.pending.clear();
-        let ts_cell = std::cell::RefCell::new(last_ts.clone());
-        let next_ts = || {
-            // keep the log monotonic even if the clock steps back
-            let mut last = ts_cell.borrow_mut();
-            let ts = iso((self.clock)());
-            let ts = match last.as_ref() {
-                Some(prev) if &ts < prev => prev.clone(),
-                _ => ts,
-            };
-            *last = Some(ts.clone());
-            ts
-        };
-        let result = f(&mut inner, &next_ts).and_then(|r| {
-            inner.commit().map_err(db_err)?;
+        let r = inner.write(f, &self.clock)?;
+        let pending = std::mem::take(&mut inner.pending);
+        drop(inner);
+        self.publish(pending);
 
-            Ok(r)
-        });
-        match result {
-            Ok(r) => {
-                inner.last_ts = ts_cell.into_inner();
-                let pending = std::mem::take(&mut inner.pending);
-                drop(inner);
-                self.publish(pending);
-
-                Ok(r)
-            }
-            Err(e) => {
-                let _ = queries::rollback(&inner.db);
-                inner.state = snapshot;
-                inner.last_ts = last_ts;
-                inner.pending.clear();
-
-                Err(e)
-            }
-        }
+        Ok(r)
     }
 
     /// Hand the committed transaction's envelopes to stream subscribers.
@@ -328,9 +329,9 @@ fn project_json(state: &State, project: &model::Project) -> Result<Value> {
 }
 
 /// Every image a response or message names must have been uploaded.
-fn check_images(db: &Connection, data: &Value) -> Result<()> {
+fn check_images(db: &queries::Db, data: &Value) -> Result<()> {
     for id in labels(&data["images"]) {
-        if !queries::image_exists(db, id).map_err(db_err)? {
+        if !db.image_exists(id).map_err(db_err)? {
             return Err(PlateError::invalid(format!("no image '{id}'; upload it first (POST /api/images)")));
         }
     }
@@ -430,8 +431,8 @@ fn append(
     entity: &model::Entity,
     kind: &str,
     data: Value,
-) -> Result<()> {
-    let id = queries::insert_event(&inner.db, &ts, actor, entity, kind, &data).map_err(db_err)?;
+) -> Result<i64> {
+    let id = inner.db.insert_event(&ts, actor, entity, kind, &data).map_err(db_err)?;
     let ev = Event {
         id,
         ts,
@@ -443,7 +444,7 @@ fn append(
     let env = apply_with_envelope(&mut inner.state, &ev).map_err(PlateError::internal)?;
     inner.pending.push(env);
 
-    Ok(())
+    Ok(id)
 }
 
 /// Inside a transaction: bring the due reminders and queued cards onto the plate, as many as fit

@@ -35,8 +35,7 @@ impl Store {
             live_project(&inner.state, project_id)?;
             let data = model::validate_project_message(body)?;
             check_images(&inner.db, &data)?;
-            append(inner, ts(), &Actor::Person, &model::Entity::project(project_id), "project.message", data)?;
-            Ok(inner.db.last_insert_rowid())
+            append(inner, ts(), &Actor::Person, &model::Entity::project(project_id), "project.message", data)
         })?;
         let state = self.inner().state.clone();
         let message = state.projects[project_id].messages.iter().find(|m| m.id == id).cloned();
